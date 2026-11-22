@@ -936,6 +936,11 @@ fi
 if [ -e /usr/local/bin/multiotp/portal/bin/sohobotp-db ] ; then
   install -o root -g root -m 0755 /usr/local/bin/multiotp/portal/bin/sohobotp-db /usr/local/sbin/sohobotp-db
 fi
+# SohobOTP HTTPS certificate made by the portal itself (its own CA, the server's addresses),
+# run as root at every start by newvm.sh
+if [ -e /usr/local/bin/multiotp/portal/bin/sohobotp-cert ] ; then
+  install -o root -g root -m 0755 /usr/local/bin/multiotp/portal/bin/sohobotp-cert /usr/local/sbin/sohobotp-cert
+fi
 # MariaDB is installed in the image but only started once SohobOTP uses it (newvm.sh)
 if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1 ; then
   systemctl disable mariadb >/dev/null 2>&1 || true

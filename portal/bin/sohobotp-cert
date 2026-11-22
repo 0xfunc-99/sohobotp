@@ -1,0 +1,142 @@
+#!/bin/sh
+# SohobOTP - the portal's HTTPS certificate, made by itself (runs as root at every start).
+#
+# Installed as /usr/local/sbin/sohobotp-cert (root:root 0755), run by /boot/newvm.sh before
+# nginx starts. Agents and SohobOTP Sign-in always check the portal's certificate, which must
+# name the address they use (an IP address or a DNS name). So, without any command:
+#
+#   - the portal keeps its own small certificate authority (CA) in the data volume
+#     (/etc/multiotp/certificates/sohobotp-ca.pem + .key, made once, valid 20 years);
+#   - it issues the HTTPS certificate with that CA for every address of this server (with
+#     "docker run --network host" these are the server's real IP addresses), plus the names
+#     in SOHOBOTP_CERT_NAMES (docker run -e SOHOBOTP_CERT_NAMES=portal.example.com,203.0.113.7)
+#     and in /etc/multiotp/portal/certificate-names (one per line);
+#   - names are only ever added (a certificate an agent already uses keeps working), and the
+#     certificate is issued again when a name is missing or it expires within 60 days;
+#   - the CA goes to /etc/multiotp/portal/agent-ca.pem: every agent from "Download agent"
+#     trusts it, with nothing to copy or paste.
+#
+# A certificate an administrator installed (for example from a public authority) is never
+# replaced. A certificate made with the manual commands of earlier setup guides (a CA named
+# "SohobOTP...", its key still in /tmp of the container) is taken over with that same CA, so
+# agents installed with it keep working.
+set -u
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+
+DIR=/etc/multiotp/certificates
+CRT=$DIR/multiotp.crt
+KEY=$DIR/multiotp.key
+CA=$DIR/sohobotp-ca.pem
+CA_KEY=$DIR/sohobotp-ca.key
+MANAGED=$DIR/sohobotp-managed # present: this script owns multiotp.crt
+PORTAL_DATA=/etc/multiotp/portal
+AGENT_CA=$PORTAL_DATA/agent-ca.pem
+EXTRA_FILE=$PORTAL_DATA/certificate-names
+
+say() { printf 'sohobotp-cert: %s\n' "$*"; }
+
+command -v openssl >/dev/null 2>&1 || { say "openssl missing: certificate left as it is"; exit 0; }
+mkdir -p "$DIR"
+
+self_signed() { # the appliance's generic certificate: issuer = subject
+  [ "$(openssl x509 -in "$1" -noout -issuer 2>/dev/null | sed 's/^issuer=//')" = "$(openssl x509 -in "$1" -noout -subject 2>/dev/null | sed 's/^subject=//')" ]
+}
+
+# --- who owns the certificate?
+TAKEOVER=0
+if [ ! -f "$MANAGED" ] && [ -s "$CRT" ]; then
+  issuer=$(openssl x509 -in "$CRT" -noout -issuer 2>/dev/null)
+  if self_signed "$CRT"; then
+    say "replacing the appliance's generic self-signed certificate"
+  elif [ -s /tmp/ca.pem ] && [ -s /tmp/ca.key ] && printf '%s' "$issuer" | grep -q "CN *= *SohobOTP" \
+      && openssl verify -CAfile /tmp/ca.pem "$CRT" >/dev/null 2>&1 \
+      && [ "$(openssl x509 -in /tmp/ca.pem -noout -pubkey | openssl sha256)" = "$(openssl pkey -in /tmp/ca.key -pubout 2>/dev/null | openssl sha256)" ]; then
+    say "taking over the certificate made with the setup guide's commands (same CA: installed agents keep working)"
+    cp /tmp/ca.pem "$CA" && cp /tmp/ca.key "$CA_KEY"
+    TAKEOVER=1
+  else
+    say "certificate installed by an administrator: kept as it is (remove $CRT to let the portal make its own)"
+    exit 0
+  fi
+fi
+
+# --- the CA (once)
+if [ ! -s "$CA" ] || [ ! -s "$CA_KEY" ]; then
+  openssl req -x509 -newkey rsa:3072 -nodes -days 7300 -subj "/CN=SohobOTP portal CA $(hostname)" \
+    -keyout "$CA_KEY" -out "$CA" \
+    -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign >/dev/null 2>&1 \
+    || { say "cannot create the CA"; exit 1; }
+  say "certificate authority created ($CA)"
+fi
+# the start-up script opens /etc/multiotp to everyone (chmod -R 777): the private keys are
+# closed again at every start (nginx reads them as root)
+chown root:root "$CA_KEY" "$CA" && chmod 600 "$CA_KEY" && chmod 644 "$CA"
+
+# --- the names the certificate must carry
+is_ip() { printf '%s' "$1" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; }
+valid_name() { # IPv4 address or DNS name (IPv6: not handled)
+  is_ip "$1" || printf '%s' "$1" | grep -Eq '^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$'
+}
+names=$( {
+  echo 127.0.0.1; echo localhost
+  hostname 2>/dev/null
+  # addresses of this server (all interfaces; with --network host: the server's own)
+  ip -o -4 addr show 2>/dev/null | awk '{ split($4, a, "/"); print a[1] }'
+  printf '%s\n' "${SOHOBOTP_CERT_NAMES:-}" | tr ', ' '\n\n'
+  [ -f "$EXTRA_FILE" ] && sed 's/#.*//' "$EXTRA_FILE"
+  # names the current certificate already carries: never dropped
+  if [ -s "$CRT" ] && { [ -f "$MANAGED" ] || [ "$TAKEOVER" = 1 ]; }; then
+    openssl x509 -in "$CRT" -noout -ext subjectAltName 2>/dev/null | tr ',' '\n' | sed -n 's/^ *\(IP Address\|DNS\):\(.*\)$/\2/p'
+  fi
+} | tr -d ' \r' | while read -r n; do [ -n "$n" ] && valid_name "$n" && printf '%s\n' "$n"; done | sort -u)
+
+# --- is a new certificate needed?
+need=""
+if [ ! -s "$CRT" ] || [ ! -s "$KEY" ] || [ ! -f "$MANAGED" ]; then
+  need="no certificate of its own yet"
+elif ! openssl verify -CAfile "$CA" "$CRT" >/dev/null 2>&1; then
+  need="not signed by the portal CA"
+elif ! openssl x509 -in "$CRT" -noout -checkend 5184000 >/dev/null 2>&1; then
+  need="expires within 60 days"
+else
+  have=$(openssl x509 -in "$CRT" -noout -ext subjectAltName 2>/dev/null | tr ',' '\n' | sed 's/^ *//')
+  for n in $names; do
+    if is_ip "$n"; then want="IP Address:$n"; else want="DNS:$n"; fi
+    printf '%s\n' "$have" | grep -qxF "$want" || { need="new name $n"; break; }
+  done
+fi
+
+if [ -n "$need" ]; then
+  san=""
+  for n in $names; do
+    if is_ip "$n"; then san="$san,IP:$n"; else san="$san,DNS:$n"; fi
+  done
+  san=${san#,}
+  cn=$(printf '%s\n' $names | grep -v '^127\.\|^localhost$' | head -n 1)
+  tmp=$(mktemp -d) || exit 1
+  printf 'subjectAltName=%s\nbasicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n' "$san" > "$tmp/ext"
+  if openssl req -newkey rsa:2048 -nodes -subj "/CN=${cn:-sohobotp}" -keyout "$tmp/key" -out "$tmp/csr" >/dev/null 2>&1 \
+      && openssl x509 -req -in "$tmp/csr" -CA "$CA" -CAkey "$CA_KEY" -set_serial "0x$(openssl rand -hex 16)" -days 825 -extfile "$tmp/ext" -out "$tmp/crt" >/dev/null 2>&1; then
+    cat "$tmp/crt" "$CA" > "$CRT.new" && cp "$tmp/key" "$KEY.new" && chmod 644 "$CRT.new" && chmod 600 "$KEY.new" \
+      && mv -f "$KEY.new" "$KEY" && mv -f "$CRT.new" "$CRT"
+    printf '%s\n' $names > "$MANAGED"
+    say "HTTPS certificate issued ($need): $san"
+  else
+    say "cannot issue the certificate ($need)"
+  fi
+  rm -rf "$tmp"
+fi
+
+if [ -f "$MANAGED" ] && [ -s "$KEY" ]; then
+  chown root:root "$KEY" "$CRT" "$MANAGED" && chmod 600 "$KEY" "$MANAGED" && chmod 644 "$CRT"
+fi
+
+# --- agents trust the portal CA
+if [ -d "$PORTAL_DATA" ] && ! cmp -s "$CA" "$AGENT_CA" 2>/dev/null; then
+  cp "$CA" "$AGENT_CA.new" && chmod 644 "$AGENT_CA.new" && mv -f "$AGENT_CA.new" "$AGENT_CA"
+  owner=$(stat -c %U "$PORTAL_DATA" 2>/dev/null || echo root)
+  chown "$owner" "$AGENT_CA" 2>/dev/null || true
+  say "agents from Download agent now trust the portal CA ($AGENT_CA)"
+fi
+exit 0

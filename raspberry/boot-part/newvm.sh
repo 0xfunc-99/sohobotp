@@ -678,6 +678,11 @@ else
   else
     service freeradius start
   fi
+  # SohobOTP: HTTPS certificate for this server's addresses, from the portal's own CA (agents
+  # get that CA with "Download agent"); a certificate an administrator installed is kept
+  if [ -x /usr/local/sbin/sohobotp-cert ] ; then
+    /usr/local/sbin/sohobotp-cert
+  fi
   if [ -e /etc/init.d/nginx ] ; then
     /etc/init.d/nginx start
   else

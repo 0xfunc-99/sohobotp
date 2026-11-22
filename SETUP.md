@@ -93,26 +93,42 @@ All data lives in the Docker volumes `sohobotp-etc`, `sohobotp-radius`, `sohobot
 back them up (including `/etc/multiotp/portal/portal.key`, without which encrypted secrets
 cannot be read after a restore).
 
-## Step 3 — Certificate for the portal address
+## Step 3 — Certificate for the portal address (automatic)
 
-The agents always check the portal's certificate. For a test, create your own small
-certificate authority and a certificate for `PORTAL_IP` (replace both occurrences of
-`192.168.10.5`):
+Nothing to do: at every start the portal makes its own small certificate authority (once, kept
+in the `sohobotp-etc` volume) and an HTTPS certificate for **this server's IP addresses**. With
+`--network host` it sees the server's real addresses. Every agent from **Download agent** has
+that authority built in, so it trusts the portal with nothing to copy. A new IP address is
+added to the certificate at the next start; old ones are kept.
+
+Check it (replace the address with your server's):
 
 ```bash
-sudo docker exec sohobotp sh -c 'cd /tmp && IP=192.168.10.5 &&
-  openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj "/CN=SohobOTP test CA" -keyout ca.key -out ca.pem -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign &&
-  openssl req -newkey rsa:2048 -nodes -subj "/CN=$IP" -keyout srv.key -out srv.csr &&
-  printf "subjectAltName=IP:$IP\nextendedKeyUsage=serverAuth\n" > ext &&
-  openssl x509 -req -in srv.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 365 -extfile ext -out srv.crt &&
-  cp srv.crt /etc/multiotp/certificates/multiotp.crt && cp srv.key /etc/multiotp/certificates/multiotp.key &&
-  nginx -s reload'
-sudo docker cp sohobotp:/tmp/ca.pem ./ca.pem
+sudo docker logs sohobotp 2>&1 | grep sohobotp-cert
+echo | openssl s_client -connect 192.168.10.5:443 2>/dev/null | openssl x509 -noout -ext subjectAltName
 ```
 
-Keep `ca.pem`: every agent machine needs a copy. With a DNS name instead of an IP, use
-`subjectAltName=DNS:portal.example.com`. With a certificate from a public authority (for a
-DNS name), install it the same way and leave out `ca.pem` everywhere below.
+**Machines reach the portal by another name** (a DNS name, a NAT or public address): add it,
+then restart the container. Either in the `docker run` command, before the image name:
+`-e SOHOBOTP_CERT_NAMES=portal.example.com,203.0.113.7`, or in a file:
+
+```bash
+sudo docker exec sohobotp sh -c 'echo portal.example.com >> /etc/multiotp/portal/certificate-names'
+sudo docker restart sohobotp
+```
+
+**Browser warning:** the browser does not know the portal's authority. Accept the warning once,
+or import it into the browser (and on Windows machines used for the portal):
+
+```bash
+sudo docker cp sohobotp:/etc/multiotp/certificates/sohobotp-ca.pem ./ca.pem
+```
+
+**Your own certificate** (for example from a public authority, for a DNS name): put it in
+`/etc/multiotp/certificates/multiotp.crt` and `multiotp.key` in the container, delete
+`/etc/multiotp/certificates/sohobotp-managed`, and run `nginx -s reload`. The portal never
+replaces a certificate it did not make. With your own private authority, also paste that
+authority's certificate in **Download agent → CA certificate of the portal**.
 
 ## Step 4 — First administrator and portal settings
 
