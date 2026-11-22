@@ -713,6 +713,21 @@ $relArm['signature'] = base64_encode(sodium_crypto_sign_detached(AgentReleases::
 AgentReleases::add($relBin, $relArm);
 check('release: Windows on ARM release stored', null !== AgentReleases::find('0.3.0', 'windows', 'arm64'));
 
+// --- Directory: service-account bind name and AD's answers in plain words
+check('bind name: UPN kept as typed, even with an account suffix', 'svc@corp.example' === Portal\Directory::bindName('svc@corp.example', '@corp.example'));
+check('bind name: DN and DOMAIN\\user kept', 'CN=svc,OU=S,DC=corp,DC=example' === Portal\Directory::bindName('CN=svc,OU=S,DC=corp,DC=example', '@corp.example')
+    && 'CORP\\svc' === Portal\Directory::bindName('CORP\\svc', '@corp.example'));
+check('bind name: a bare name gets the suffix', 'svc@corp.example' === Portal\Directory::bindName(' svc ', '@corp.example'));
+$adDiag = static fn (string $code): string => "80090308: LdapErr: DSID-0C09044E, comment: AcceptSecurityContext error, data $code, v4563";
+check('AD 773: the password is right but must be changed', str_contains(Portal\Directory::explainBindError(49, 'Invalid credentials', $adDiag('773'), false), 'must be changed'));
+check('AD 532 / 533 / 775 / 525: expired, disabled, locked, unknown user', str_contains(Portal\Directory::explainBindError(49, '', $adDiag('532'), false), 'expired')
+    && str_contains(Portal\Directory::explainBindError(49, '', $adDiag('533'), false), 'disabled') && str_contains(Portal\Directory::explainBindError(49, '', $adDiag('775'), false), 'locked')
+    && str_contains(Portal\Directory::explainBindError(49, '', $adDiag('525'), false), 'does not exist'));
+check('AD 52e: really the wrong user name or password', str_contains(Portal\Directory::explainBindError(49, '', $adDiag('52e'), false), 'wrong user name or password'));
+check('LDAP signing required: tick LDAPS', str_contains(Portal\Directory::explainBindError(8, 'Strong(er) authentication required', '00002028: LdapErr: DSID-0C090259, comment: The server requires binds to turn on integrity checking', false), 'LDAPS'));
+check('server unreachable / LDAPS certificate', str_contains(Portal\Directory::explainBindError(-1, "Can't contact LDAP server", '', false), 'firewall')
+    && str_contains(Portal\Directory::explainBindError(-1, "Can't contact LDAP server", 'error:0A000086:SSL routines::certificate verify failed', true), 'certificate verify failed'));
+
 // --- Sign-in installers: signed with the release key, checked by the portal that knows it
 $msi = tempnam(sys_get_temp_dir(), 'msi');
 file_put_contents($msi, "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1" . random_bytes(150000));

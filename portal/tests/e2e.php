@@ -472,13 +472,21 @@ $admin->post('/portal/index.php?r=directory-save', ['bind_password' => 'wrong-pa
 check('directory settings saved', 303 === $admin->status);
 $admin->get('/portal/index.php?r=directory');
 $admin->post('/portal/index.php?r=directory-test', []);
-check('wrong service password: test fails', str_contains($admin->body, 'alert-error') && str_contains($admin->body, 'bind failed'));
+check('wrong service password: test fails and says why', str_contains($admin->body, 'alert-error') && str_contains($admin->body, 'bind failed') && str_contains($admin->body, 'wrong user name or password'));
 $admin->get('/portal/index.php?r=directory');
 $admin->post('/portal/index.php?r=directory-save', ['bind_password' => 'sync-test-password'] + $directoryForm);
 $admin->get('/portal/index.php?r=directory');
 check('password field never echoes the password', !str_contains($admin->body, 'sync-test-password') && str_contains($admin->body, 'Stored encrypted'));
 $admin->post('/portal/index.php?r=directory-test', []);
 check('test connection succeeds', str_contains($admin->body, 'Connected and authenticated'));
+// a full DN with an account suffix: the test used to bind as "<DN>@example.test" (wrong password)
+$admin->get('/portal/index.php?r=directory');
+$admin->post('/portal/index.php?r=directory-save', ['account_suffix' => '@example.test'] + $directoryForm);
+$admin->get('/portal/index.php?r=directory');
+$admin->post('/portal/index.php?r=directory-test', []);
+check('test connection: the account suffix is not added to a full DN', str_contains($admin->body, 'Connected and authenticated') && str_contains($admin->body, 'cn=multiotp-sync,ou=service,dc=example,dc=test, on'), strip_tags(substr($admin->body, strpos($admin->body, 'alert') ?: 0, 300)));
+$admin->get('/portal/index.php?r=directory');
+$admin->post('/portal/index.php?r=directory-save', $directoryForm);
 $config = implode('', array_map('file_get_contents', glob(getenv('MULTIOTP_ETC_DIR') . '/config/*') ?: []));
 check('service password not in multiOTP config', '' !== $config && !str_contains($config, 'sync-test-password'));
 check('service password not in portal files in clear', !str_contains((string) file_get_contents(Portal\Config::dataDir() . '/directory.json'), 'sync-test'));

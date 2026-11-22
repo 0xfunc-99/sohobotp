@@ -178,20 +178,23 @@ final class Directory
     // Operations (the engine gets the password in memory only)
     // ------------------------------------------------------------------
 
-    /** Bind with the service account. Quick; runs in the web request. */
+    /**
+     * Bind with the service account. Quick; runs in the web request.
+     *
+     * Not the engine's CheckLdapAuthentication(): it always appended the account suffix, so
+     * "svc@corp.example" with the suffix "@corp.example" became "svc@corp.example@corp.example"
+     * and AD answered "wrong password" with the right one. This uses the same bind name as the
+     * sync (BindName) and says what AD actually answered.
+     */
     public function testConnection(): array
     {
-        $engine = $this->engineWithPassword();
-        $capture = new EngineLog($engine);
-        $ok = (bool) $engine->CheckLdapAuthentication();
-        $engine->SetLdapServerPassword('');
-        return [
-            'ok'      => $ok,
-            'message' => $ok
-                ? 'Connected and authenticated with the service account.'
-                : 'The connection or the service-account bind failed. Check the servers, port, SSL, bind DN and password.',
-            'log'     => $capture->lines(),
-        ];
+        try {
+            [$connection, , $bindName, $server] = $this->bindServiceAccount();
+        } catch (ValidationException $failed) {
+            return ['ok' => false, 'message' => $failed->getMessage(), 'log' => []];
+        }
+        ldap_unbind($connection);
+        return ['ok' => true, 'message' => "Connected and authenticated with the service account ($bindName, on $server).", 'log' => []];
     }
 
     /** What a sync would do, without changing anything. Runs in the worker. */
@@ -399,27 +402,108 @@ final class Directory
         if (!$settings['enabled'] || 1 !== $settings['server_type']) {
             throw new ValidationException('Active Directory is not configured (Directory page).');
         }
+        [$connection, $settings] = $this->bindServiceAccount();
+        return [$connection, $settings];
+    }
+
+    /**
+     * The service account's bind name, as the sync uses it (contrib/MultiotpAdLdap BindName): a
+     * DN (CN=...), a UPN (user@domain) or DOMAIN\user as typed; only a bare name gets the suffix.
+     */
+    public static function bindName(string $bindDn, string $suffix): string
+    {
+        $bindDn = trim($bindDn);
+        if (str_contains($bindDn, '=') || str_contains($bindDn, '@') || str_contains($bindDn, '\\')) {
+            return $bindDn;
+        }
+        return $bindDn . trim($suffix);
+    }
+
+    /**
+     * Bind with the service account on the first directory server that accepts it.
+     * @return array{0: \LDAP\Connection, 1: array, 2: string, 3: string} connection, settings, bind name, server
+     */
+    private function bindServiceAccount(): array
+    {
+        $settings = $this->settings();
         $engine = $this->engineWithPassword(); // also applies the TLS options (LDAPTLS_*)
         $password = (string) $engine->GetLdapServerPassword();
         $engine->SetLdapServerPassword('');
-        $bindName = $settings['bind_dn'];
-        if (!str_contains($bindName, '=') && !str_contains($bindName, '@') && !str_contains($bindName, '\\')) {
-            $bindName .= $settings['account_suffix'];
+        $bindName = self::bindName($settings['bind_dn'], $settings['account_suffix']);
+        if ('' === $bindName) {
+            throw new ValidationException('No service account (bind DN or user name) is configured.');
         }
         $port = (int) ($settings['port'] ?: ($settings['ssl'] ? 636 : 389));
+        $reasons = [];
         foreach (preg_split('/[\s,;]+/', $settings['domain_controllers'], -1, PREG_SPLIT_NO_EMPTY) as $server) {
-            $candidate = @ldap_connect(($settings['ssl'] ? 'ldaps://' : 'ldap://') . $server . ':' . $port);
+            $uri = (str_contains($server, '://') ? $server : ($settings['ssl'] ? 'ldaps://' : 'ldap://') . $server)
+                . (preg_match('/:\d+$/', $server) ? '' : ':' . $port);
+            $candidate = @ldap_connect($uri);
             if (false === $candidate) {
+                $reasons[] = "$server: not a valid server address";
                 continue;
             }
             ldap_set_option($candidate, LDAP_OPT_PROTOCOL_VERSION, 3);
             ldap_set_option($candidate, LDAP_OPT_REFERRALS, 0);
             ldap_set_option($candidate, LDAP_OPT_NETWORK_TIMEOUT, max(1, $settings['network_timeout'] ?: 5));
-            if (@ldap_bind($candidate, $bindName, $password)) {
-                return [$candidate, $settings];
+            // the certificate check for this connection (LDAPTLS_REQCERT is read only once per process)
+            if (defined('LDAP_OPT_X_TLS_REQUIRE_CERT')) {
+                $mode = ['never' => LDAP_OPT_X_TLS_NEVER, 'demand' => LDAP_OPT_X_TLS_DEMAND][$settings['tls_reqcert']] ?? null;
+                if (null !== $mode) {
+                    @ldap_set_option($candidate, LDAP_OPT_X_TLS_REQUIRE_CERT, $mode);
+                    if (defined('LDAP_OPT_X_TLS_NEWCTX')) {
+                        @ldap_set_option($candidate, LDAP_OPT_X_TLS_NEWCTX, 0);
+                    }
+                }
             }
+            if (@ldap_bind($candidate, $bindName, $password)) {
+                return [$candidate, $settings, $bindName, $server];
+            }
+            $reasons[] = "$server: " . self::bindFailure($candidate, $settings['ssl']);
+            @ldap_unbind($candidate);
         }
-        throw new ValidationException('Could not connect to Active Directory with the service account.');
+        if ([] === $reasons) {
+            throw new ValidationException('No directory server is configured.');
+        }
+        throw new ValidationException("The service-account bind failed as $bindName. " . implode(' ', $reasons));
+    }
+
+    /** What the directory answered to a failed bind, in plain words (AD's "data" sub-code included). */
+    public static function bindFailure($connection, bool $ssl): string
+    {
+        $errno = ldap_errno($connection);
+        $diagnostic = '';
+        if (defined('LDAP_OPT_DIAGNOSTIC_MESSAGE')) {
+            @ldap_get_option($connection, LDAP_OPT_DIAGNOSTIC_MESSAGE, $diagnostic);
+        }
+        return self::explainBindError($errno, ldap_err2str($errno), (string) $diagnostic, $ssl);
+    }
+
+    public static function explainBindError(int $errno, string $error, string $diagnostic, bool $ssl): string
+    {
+        $ad = [
+            '525' => 'this user does not exist (check the user name and the domain part).',
+            '52e' => 'wrong user name or password. Write the user as user@domain or DOMAIN\\user (or the full DN); a bare name gets the account suffix.',
+            '530' => 'this account may not sign in at this time (logon hours).',
+            '531' => 'this account may not sign in from this computer (logon workstations).',
+            '532' => 'the password has expired: set a new one in AD (and "Password never expires" for a service account).',
+            '533' => 'the account is disabled in AD.',
+            '701' => 'the account has expired in AD.',
+            '773' => 'the password is right, but it must be changed first (AD: "User must change password at next logon"): untick that, or set a new password.',
+            '775' => 'the account is locked in AD (too many wrong passwords): unlock it.',
+        ];
+        if (preg_match('/\bdata ([0-9a-f]{3,4})\b/i', $diagnostic, $m) && isset($ad[strtolower($m[1])])) {
+            return $ad[strtolower($m[1])];
+        }
+        $tls = preg_match('/certificate|ssl|tls/i', $diagnostic) ? ' (' . trim($diagnostic) . ')' : '';
+        return match ($errno) {
+            -1      => $ssl
+                ? "cannot connect with LDAPS$tls: check the server, the port (636), the firewall, and the certificate check (\"never\" for a test)."
+                : 'cannot connect: check the server address, the port (389) and the firewall.',
+            8, 13   => 'the server requires a signed or encrypted connection: tick LDAPS (port 636).',
+            49      => 'wrong user name or password.',
+            default => $error . ('' !== trim($diagnostic) ? ' (' . trim($diagnostic) . ')' : '') . '.',
+        };
     }
 
     /** Ask a running engine sync to stop (the engine checks this file in its loop). */
