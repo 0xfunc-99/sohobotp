@@ -113,7 +113,13 @@ COPY portal /boot/multiotp-tree/usr/local/bin/multiotp/portal/
 COPY LICENSES.md COPYING COPYING.LESSER /boot/multiotp-tree/usr/local/bin/multiotp/
 # SohobOTP: agent programs for the portal's "Download agent" page, when they were built before
 # the image (sh agent/tests/run-in-docker.sh writes agent/dist/); none: the page says how to add them
-COPY LICENSES.md agent/dis[t]/sohobotp-agent-* /usr/local/share/sohobotp/agent-programs/
+# (a bind mount, not COPY with a wildcard: a fresh clone has no agent/dist, and some Docker
+# versions refused "agent/dis[t]/..." with "lstat /agent: no such file or directory")
+COPY LICENSES.md /usr/local/share/sohobotp/agent-programs/
+RUN --mount=type=bind,source=agent,target=/tmp/agent-src \
+    for f in /tmp/agent-src/dist/sohobotp-agent-*; do \
+      [ -f "$f" ] && cp "$f" /usr/local/share/sohobotp/agent-programs/ || true; \
+    done; ls /usr/local/share/sohobotp/agent-programs/
 
 
 ############################################################
