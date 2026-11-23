@@ -53,8 +53,10 @@ func vcRuntimeInstalled() bool {
 // The result is a note for the log ("" when nothing was done).
 func ensureSignin(p *protocol.WindowsPolicy) (string, error) {
 	installed := inventory.SigninVersion()
-	if len(p.SigninPackages) == 0 {
-		return ensureBundledSignin(installed)
+	// the Sign-in that came with the downloaded agent first: it needs no release key, which an
+	// agent built without one lacks (the policy's installers would be refused)
+	if note, handled, err := ensureBundledSignin(installed); handled || len(p.SigninPackages) == 0 {
+		return note, err
 	}
 	pkg, note, err := signinPlan(p, nativeArch(), installed)
 	if err != nil || pkg == nil {
@@ -140,10 +142,16 @@ func run(program string, args ...string) (int, error) {
 }
 
 // ensureBundledSignin installs SohobOTP Sign-in from the installers that came with the
-// downloaded agent (KeepBundledInstallers), when the policy names none and Sign-in is missing
-// or older. The files are checked against the SHA-256 the install command recorded, and
-// removed once Sign-in is installed.
-func ensureBundledSignin(installed string) (string, error) {
+// downloaded agent (KeepBundledInstallers) when Sign-in is missing or older. The files are
+// checked against the SHA-256 the install command recorded, and removed once Sign-in is
+// installed. handled: it did (or failed) the install; false when nothing came with the agent
+// or Sign-in is already that version or newer (the policy's installers may then update it).
+func ensureBundledSignin(installed string) (string, bool, error) {
+	note, err := installBundledSignin(installed)
+	return note, note != "" || err != nil, err
+}
+
+func installBundledSignin(installed string) (string, error) {
 	st, err := state.Load()
 	if err != nil {
 		return "", nil
