@@ -27,7 +27,7 @@
           <?php if (null === $p): ?>
             <td colspan="4"><span class="status">not added</span><?= 'vcredist' === $kind ? ' <span class="muted">computers without the runtime cannot get Sign-in automatically</span>' : '' ?></td>
           <?php else: ?>
-            <td><?= e($p['version']) ?><?php if ('' === $p['signature']): ?> <span class="status status-failure" title="Added before installers had to be signed: computers do not get it. Add it again with its signature file.">not signed</span><?php endif; ?></td>
+            <td><?= e($p['version']) ?><?php if ('' === $p['signature']): ?> <span class="status status-failure" title="In agent downloads only: computers do not install or update it by themselves. Add it again with its signature file for that.">not signed: downloads only</span><?php endif; ?></td>
             <td><?= e(number_format($p['size'] / 1048576, 1)) ?> MB</td>
             <td><?= $p['added_at'] > 0 ? e(format_time($p['added_at'])) : '—' ?></td>
             <td><code title="<?= e($p['sha256']) ?>"><?= e(substr($p['sha256'], 0, 16)) ?>…</code></td>
@@ -65,7 +65,15 @@
     <legend>Add or replace an installer</legend>
     <label>File <input type="file" name="installer" accept=".msi,.exe" required>
       <small>From the setup kit: <code>windows-signin/SohobOTPSignIn.msi</code> (Intel/AMD) or <code>windows-signin/arm64/SohobOTPSignIn_arm64.msi</code> (ARM). The Visual C++ runtime: <code>vc_redist.x64.exe</code> from Microsoft (https://aka.ms/vs/17/release/vc_redist.x64.exe).</small></label>
-    <label>Signature file <input type="file" name="signature" accept=".json" required>
+    <label>Installer
+      <select name="kind">
+        <?php foreach (Portal\SigninPackages::KINDS as $kind => $meta): ?><option value="<?= e($kind) ?>"><?= e($meta['label']) ?></option><?php endforeach; ?>
+      </select>
+      <small>Only used without a signature file (the signature file names the installer itself).</small></label>
+    <label>Version <input name="version" maxlength="32" placeholder="1.0.4.0" inputmode="decimal" autocomplete="off">
+      <small>Without a signature file: SohobOTP Sign-in's version, as Windows shows it under Settings → Apps (for example <code>1.0.4.0</code>). Visual C++ runtime: leave empty, it is read from the file.</small></label>
+    <label>Signature file (optional) <input type="file" name="signature" accept=".json">
+      <small>Without it, the installer goes into every agent download for Windows (one file: agent and Sign-in), but computers do not install or update it by themselves. With it, they do.</small>
       <small>Made on the computer that keeps the release key: <code>sohobotp-agent release sign-package --key release-private.key --file SohobOTPSignIn.msi --kind signin --arch amd64 --version 1.0.2.0 --out SohobOTPSignIn.msi.sig.json</code> (Visual C++ runtime: <code>--kind vcredist</code> and its file version). It names the installer and its version. A computer never gets a version older than the one it has.</small></label>
     <div class="actions"><button type="submit" class="button-primary">Add installer</button></div>
   </fieldset>

@@ -58,7 +58,8 @@
     </div>
     <ul class="hint">
       <?php foreach (Portal\AgentBundle::PLATFORMS as $platform => $label): $program = $programs[$platform]; ?>
-        <li><?= e($label) ?>: <?= null === $program ? 'no agent program on this portal yet' : e('agent ' . ('' !== $program['version'] ? $program['version'] . ', ' : '') . $program['source'] . ', ' . number_format($program['size'] / 1048576, 1) . ' MB') ?></li>
+        <?php $carried = null !== $program ? Portal\AgentBundle::carriedPackages($platform, $program) : []; ?>
+        <li><?= e($label) ?>: <?= null === $program ? 'no agent program on this portal yet' : e('agent ' . ('' !== $program['version'] ? $program['version'] . ', ' : '') . $program['source'] . ', ' . number_format(($program['size'] + array_sum(array_column($carried, 'size'))) / 1048576, 1) . ' MB') ?><?php if ([] !== $carried): ?>, <strong>with <?= e(implode(' and ', array_map(static fn (array $p): string => ('signin' === $p['kind'] ? 'SohobOTP Sign-in ' : 'the Visual C++ runtime ') . $p['version'], $carried))) ?></strong> (installed with the first configuration)<?php elseif (null !== $program && str_starts_with($platform, 'windows/')): ?> <span class="muted">(SohobOTP Sign-in not included: add it under <a href="<?= e(route('signin-packages')) ?>">Windows sign-in installers</a><?= Portal\AgentBundle::readsPackages($program['file']) ? '' : ', with an agent 0.3.5 or later' ?>)</span><?php endif; ?></li>
       <?php endforeach; ?>
     </ul>
     <?php if ([] !== $missing): ?>

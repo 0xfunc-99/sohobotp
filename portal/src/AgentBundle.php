@@ -218,12 +218,70 @@ final class AgentBundle
         return strtolower($url);
     }
 
-    /** The bytes to append to the program. */
-    public static function trailer(string $portal, string $token, string $pin, string $caPem): string
+    /** In agent programs that read installers carried in their download (agent/internal/bundle). */
+    public const PACKAGES_SUPPORT = 'SOHOBOTP-BUNDLE-PACKAGES-1';
+
+    /**
+     * The installers a Windows download carries: SohobOTP Sign-in for its processor and the
+     * Visual C++ runtime, when they were added under "Windows sign-in installers" and the agent
+     * program can read them. The agent installs Sign-in with its first configuration.
+     *
+     * @param array{file: string} $program
+     * @return list<array{kind: string, arch: string, version: string, sha256: string, size: int, file: string}>
+     */
+    public static function carriedPackages(string $platform, array $program): array
     {
-        $settings = ['v' => 1, 'portal' => $portal, 'token' => $token, 'pin' => $pin];
+        [$os, $arch] = explode('/', $platform) + ['', ''];
+        if ('windows' !== $os || !self::readsPackages($program['file'])) {
+            return [];
+        }
+        $installers = SigninPackages::all();
+        if (!isset($installers["signin/$arch"])) {
+            return [];
+        }
+        $carried = [['kind' => 'signin', 'arch' => $arch] + $installers["signin/$arch"]];
+        if (isset($installers['vcredist'])) {
+            $carried[] = ['kind' => 'vcredist', 'arch' => 'amd64'] + $installers['vcredist'];
+        }
+        return array_map(static fn (array $p): array => [
+            'kind' => $p['kind'], 'arch' => $p['arch'], 'version' => $p['version'], 'sha256' => $p['sha256'], 'size' => (int) $p['size'], 'file' => $p['file'],
+        ], $carried);
+    }
+
+    /** The agent program knows installers in its download (older ones refuse settings version 2). */
+    public static function readsPackages(string $file): bool
+    {
+        $handle = @fopen($file, 'rb');
+        if (false === $handle) {
+            return false;
+        }
+        $found = false;
+        $tail = '';
+        while (!$found && !feof($handle)) {
+            $chunk = $tail . (string) fread($handle, 1048576);
+            $found = str_contains($chunk, self::PACKAGES_SUPPORT);
+            $tail = substr($chunk, -strlen(self::PACKAGES_SUPPORT));
+        }
+        fclose($handle);
+        return $found;
+    }
+
+    /**
+     * The bytes to append to the program: the carried installers' files go between the program
+     * and these bytes (the download streams them), in this order.
+     *
+     * @param list<array{kind: string, arch: string, version: string, sha256: string, size: int}> $packages
+     */
+    public static function trailer(string $portal, string $token, string $pin, string $caPem, array $packages = []): string
+    {
+        $settings = ['v' => [] === $packages ? 1 : 2, 'portal' => $portal, 'token' => $token, 'pin' => $pin];
         if ('' !== $caPem) {
             $settings['ca_pem'] = $caPem;
+        }
+        if ([] !== $packages) {
+            $settings['packages'] = array_map(static fn (array $p): array => [
+                'kind' => $p['kind'], 'arch' => $p['arch'], 'version' => $p['version'], 'sha256' => $p['sha256'], 'size' => (int) $p['size'],
+            ], $packages);
         }
         $json = (string) json_encode($settings, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
         if (strlen($json) > self::MAX_SETTINGS) {

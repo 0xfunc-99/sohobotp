@@ -1,0 +1,8 @@
+{
+  "kind": "signin",
+  "arch": "amd64",
+  "version": "1.0.4.0",
+  "sha256": "8f753f74f8ae5c85e996098b640e639260563e08e0be3ad7ac82911cabceb769",
+  "size": 19153829,
+  "signature": "SY5QgLjlRUA09p7R0OPloFEHWyMySU1eNwkEmFG88HaOzJj5a7qnY2gsmhIbaCjqpcu3e64c7JE8Qbn+kIllCw=="
+}

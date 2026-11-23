@@ -53,6 +53,9 @@ func vcRuntimeInstalled() bool {
 // The result is a note for the log ("" when nothing was done).
 func ensureSignin(p *protocol.WindowsPolicy) (string, error) {
 	installed := inventory.SigninVersion()
+	if len(p.SigninPackages) == 0 {
+		return ensureBundledSignin(installed)
+	}
 	pkg, note, err := signinPlan(p, nativeArch(), installed)
 	if err != nil || pkg == nil {
 		return note, err
@@ -134,4 +137,69 @@ func run(program string, args ...string) (int, error) {
 		return -1, err
 	}
 	return 0, nil
+}
+
+// ensureBundledSignin installs SohobOTP Sign-in from the installers that came with the
+// downloaded agent (KeepBundledInstallers), when the policy names none and Sign-in is missing
+// or older. The files are checked against the SHA-256 the install command recorded, and
+// removed once Sign-in is installed.
+func ensureBundledSignin(installed string) (string, error) {
+	st, err := state.Load()
+	if err != nil {
+		return "", nil
+	}
+	signin := bundledFor(st, "signin", nativeArch())
+	if signin == nil {
+		return "", nil // installed by hand
+	}
+	vc := bundledFor(st, "vcredist", "")
+	forget := func() {
+		for _, b := range st.Bundled {
+			_ = os.Remove(b.File)
+		}
+	}
+	if installed != "" && !versionLess(installed, signin.Version) {
+		forget()
+		return "", nil
+	}
+	check := func(b *state.BundledPackage) error {
+		if filepath.Dir(b.File) != filepath.Join(state.Dir(), "bundled") {
+			return errors.New("installer outside the agent folder")
+		}
+		data, err := os.ReadFile(b.File)
+		if err != nil {
+			return fmt.Errorf("the installer that came with the agent is gone (%v): download the agent again, or add SohobOTP Sign-in on the portal", err)
+		}
+		return verifyPackage(data, &protocol.Package{Version: b.Version, SHA256: b.SHA256, Size: b.Size})
+	}
+	var done []string
+	if vc != nil && !vcRuntimeInstalled() {
+		if err := check(vc); err != nil {
+			return "", fmt.Errorf("Visual C++ runtime: %w", err)
+		}
+		if code, err := run(vc.File, "/install", "/quiet", "/norestart"); err != nil || (code != 0 && code != 1638 && code != 3010) {
+			return "", fmt.Errorf("Visual C++ runtime installer failed (exit %d): %v", code, err)
+		}
+		done = append(done, "Visual C++ runtime installed")
+	}
+	if err := check(signin); err != nil {
+		return "", fmt.Errorf("SohobOTP Sign-in: %w", err)
+	}
+	logFile := filepath.Join(state.Dir(), "signin-install.log")
+	code, err := run(filepath.Join(os.Getenv("SystemRoot"), "System32", "msiexec.exe"), "/i", signin.File, "/qn", "/norestart", "/l*v", logFile)
+	if code == 1618 {
+		return "", errors.New("SohobOTP Sign-in: another installation is running on this computer, trying again later")
+	}
+	if err != nil || (code != 0 && code != 3010 && code != 1641) {
+		return "", fmt.Errorf("SohobOTP Sign-in installer failed (exit %d, log %s): %v", code, logFile, err)
+	}
+	if got := inventory.SigninVersion(); got == "" || versionLess(got, signin.Version) {
+		return "", fmt.Errorf("SohobOTP Sign-in installer finished but version %q is installed, %s expected (log %s)", got, signin.Version, logFile)
+	}
+	forget()
+	verb := "installed"
+	if installed != "" {
+		verb = "updated from " + installed
+	}
+	return strings.Join(append(done, "SohobOTP Sign-in "+signin.Version+" "+verb+" (came with the agent)"), "; "), nil
 }

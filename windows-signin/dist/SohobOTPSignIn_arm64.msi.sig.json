@@ -1,0 +1,8 @@
+{
+  "kind": "signin",
+  "arch": "arm64",
+  "version": "1.0.4.0",
+  "sha256": "66642c68d355c420e30ecaf5a11235f2f2b02de289b3f22a60f4ca797dd0f1b5",
+  "size": 19047332,
+  "signature": "Uc7RuWSCbdSYne1+UG+C01KqqcubMre3qGABfrdQ6clRg4gvwB6cM8qI/053zgzTjTby2YnlYtp0M8KCetZ4BQ=="
+}

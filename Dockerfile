@@ -115,6 +115,12 @@ COPY LICENSES.md COPYING COPYING.LESSER /boot/multiotp-tree/usr/local/bin/multio
 # the image (sh agent/tests/run-in-docker.sh writes agent/dist/); none: the page says how to add them
 # (a bind mount, not COPY with a wildcard: a fresh clone has no agent/dist, and some Docker
 # versions refused "agent/dis[t]/..." with "lstat /agent: no such file or directory")
+# SohobOTP Sign-in installers (signed with the release key) and Microsoft's Visual C++ runtime:
+# added to the portal at its first start, so "Download for Windows" gives one file with the
+# agent, Sign-in and the runtime (no download of the runtime when the build has no internet)
+COPY windows-signin/dist/ /usr/local/share/sohobotp/signin-packages/
+RUN php -r '$u = "https://aka.ms/vs/17/release/vc_redist.x64.exe"; $f = "/usr/local/share/sohobotp/signin-packages/vc_redist.x64.exe"; \
+      if (!@copy($u, $f) || filesize($f) < 1000000 || "MZ" !== file_get_contents($f, false, null, 0, 2)) { @unlink($f); fwrite(STDERR, "Visual C++ runtime not downloaded: add it on the portal later\n"); }' || true
 COPY LICENSES.md /usr/local/share/sohobotp/agent-programs/
 RUN --mount=type=bind,source=agent,target=/tmp/agent-src \
     for f in /tmp/agent-src/dist/sohobotp-agent-*; do \

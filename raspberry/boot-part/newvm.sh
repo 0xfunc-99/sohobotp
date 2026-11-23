@@ -741,6 +741,9 @@ else
   # turn them off once on existing installations, unless an administrator already chose
   if [ -e /usr/local/bin/multiotp/portal/bin/portal-admin.php ] ; then
     su -s /bin/sh www-data -c "php /usr/local/bin/multiotp/portal/bin/portal-admin.php anonymous-stats --state=off --once" >> /var/log/multiotp/portal-worker.log 2>&1
+    # SohobOTP Sign-in and the Visual C++ runtime shipped with the image: added once, so the
+    # Windows agent download carries them (an installer an administrator added is kept)
+    su -s /bin/sh www-data -c "php /usr/local/bin/multiotp/portal/bin/portal-admin.php signin-package-seed" >> /var/log/multiotp/portal-worker.log 2>&1
   fi
 
   # multiOTP portal background worker (directory sync, previews, scheduled jobs),

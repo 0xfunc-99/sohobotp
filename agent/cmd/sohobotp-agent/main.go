@@ -143,12 +143,14 @@ func install(args []string) error {
 	}
 	caPEM := ""
 	fromDownload := false
+	var carried *bundle.Settings // installers that came with a Windows download
 	if *portal == "" && *token == "" && *pin == "" {
 		// settings built into an agent downloaded from the portal (options, when given, win)
 		s, err := builtIn()
 		if err != nil {
 			return err
 		}
+		carried = s
 		if s != nil {
 			*portal, *token, *pin, caPEM, fromDownload = s.Portal, s.Token, s.Pin, s.CAPEM, true
 			fmt.Printf("Enrolment settings built into this agent: portal %s\n", s.Portal)
@@ -165,6 +167,15 @@ func install(args []string) error {
 		if err := upgrade(); err != nil {
 			return fmt.Errorf("this machine is already enrolled, and %w", err)
 		}
+		// SohobOTP Sign-in that came with this download: installed at the next configuration
+		// retry when it is missing (an enrolled computer whose Sign-in was never installed)
+		if carried != nil && len(carried.Packages) > 0 {
+			if st, err := state.Load(); err == nil {
+				if exe, err := os.Executable(); err == nil {
+					_ = agent.KeepBundledInstallers(st, exe, carried)
+				}
+			}
+		}
 		if fromDownload {
 			fmt.Println("Delete the downloaded file: it contains an enrolment token (not used: the machine keeps its enrolment).")
 		}
@@ -177,6 +188,15 @@ func install(args []string) error {
 	fmt.Printf("Enrolled as endpoint %s.\n", st.EndpointID)
 	if fromDownload {
 		defer fmt.Println("Delete the downloaded file: it contains the enrolment token (the installed agent does not).")
+	}
+	if carried != nil && len(carried.Packages) > 0 {
+		if exe, err := os.Executable(); err == nil {
+			if err := agent.KeepBundledInstallers(st, exe, carried); err != nil {
+				fmt.Fprintln(os.Stderr, "the SohobOTP Sign-in installer in this download could not be kept:", err)
+			} else {
+				fmt.Println("SohobOTP Sign-in came with this agent: it is installed with the first configuration from the portal.")
+			}
+		}
 	}
 	a, err := agent.Load()
 	if err != nil {

@@ -85,6 +85,42 @@ final class SigninPackages
         return null !== $p && hash_equals($p['sha256'], strtolower($sha256)) ? $p['file'] : null;
     }
 
+    /** Installers shipped with the appliance image (windows-signin/dist and the VC++ runtime). */
+    public const SHIPPED = '/usr/local/share/sohobotp/signin-packages';
+
+    /**
+     * Add the shipped installers the portal does not have yet (container start): Sign-in with
+     * its signature file (stored "not signed" when this portal's release key is another one), the
+     * Visual C++ runtime not signed (agent downloads only). Never replaces an installer an
+     * administrator added. @return list<string> what was added
+     */
+    public static function seed(string $dir = self::SHIPPED): array
+    {
+        $have = self::all();
+        $added = [];
+        $files = ['signin/amd64' => 'SohobOTPSignIn.msi', 'signin/arm64' => 'SohobOTPSignIn_arm64.msi', 'vcredist' => 'vc_redist.x64.exe'];
+        foreach ($files as $kind => $name) {
+            $file = "$dir/$name";
+            if (isset($have[$kind]) || !is_file($file)) {
+                continue;
+            }
+            $signed = is_file("$file.sig.json") ? json_decode((string) file_get_contents("$file.sig.json"), true) : null;
+            $plain = 'vcredist' === $kind ? ['kind' => 'vcredist', 'arch' => 'amd64', 'version' => '']
+                : ['kind' => 'signin', 'arch' => substr($kind, 7), 'version' => (string) ($signed['version'] ?? '')];
+            try {
+                $result = self::add($file, is_array($signed) ? $signed : $plain);
+            } catch (ValidationException) {
+                try {
+                    $result = self::add($file, $plain); // signed with another release key
+                } catch (ValidationException) {
+                    continue; // not usable (e.g. no version found): an administrator adds it
+                }
+            }
+            $added[] = self::KINDS[$kind]['label'] . ' ' . $result['version'] . ($result['signed'] ? '' : ' (not signed: agent downloads only)');
+        }
+        return $added;
+    }
+
     /** FileVersion from a Windows program's version resource (vc_redist.x64.exe), or ''. */
     public static function fileVersion(string $file): string
     {
@@ -124,9 +160,16 @@ final class SigninPackages
         $arch = (string) ($signed['arch'] ?? '');
         $kind = 'signin' === $pkind ? "signin/$arch" : ('vcredist' === $pkind && 'amd64' === $arch ? 'vcredist' : '');
         if (!isset(self::KINDS[$kind])) {
-            throw new ValidationException('Add the installer with its signature file (sohobotp-agent release sign-package): it names the installer (kind signin or vcredist, arch amd64 or arm64).');
+            throw new ValidationException('Choose the installer (Sign-in for Intel/AMD or ARM, or the Visual C++ runtime), or add its signature file, which names it.');
         }
+        // Without a signature file: stored "not signed". It goes into the agent downloads (the
+        // administrator who runs one installs what came with it) but is never offered to
+        // computers for automatic install or updates, which need the release key's signature.
+        $isSigned = array_key_exists('signature', $signed);
         $version = (string) ($signed['version'] ?? '');
+        if (!$isSigned && '' === $version && 'vcredist' === $kind) {
+            $version = self::fileVersion($file); // Microsoft's installer carries its version
+        }
         if (!preg_match('/^\d{1,5}(\.\d{1,5}){1,3}$/', $version)) {
             throw new ValidationException('Version: numbers and dots, like 1.0.2.0.');
         }
@@ -139,16 +182,16 @@ final class SigninPackages
             throw new ValidationException('vcredist' === $kind ? 'Not a Windows program (vc_redist.x64.exe expected).' : 'Not a Windows Installer package (.msi).');
         }
         $sha = (string) hash_file('sha256', $file);
-        if ($size !== (int) ($signed['size'] ?? -1) || !hash_equals($sha, strtolower((string) ($signed['sha256'] ?? '')))) {
+        if ($isSigned && ($size !== (int) ($signed['size'] ?? -1) || !hash_equals($sha, strtolower((string) ($signed['sha256'] ?? ''))))) {
             throw new ValidationException('The installer does not match its signature file (size or SHA-256).');
         }
-        $signature = base64_decode((string) ($signed['signature'] ?? ''), true);
-        if (false === $signature || SODIUM_CRYPTO_SIGN_BYTES !== strlen($signature)) {
+        $signature = $isSigned ? base64_decode((string) $signed['signature'], true) : '';
+        if ($isSigned && (false === $signature || SODIUM_CRYPTO_SIGN_BYTES !== strlen($signature))) {
             throw new ValidationException('The signature file has no valid signature.');
         }
         $m = ['kind' => $pkind, 'arch' => $arch, 'version' => $version, 'sha256' => $sha, 'size' => $size];
         $key = AgentReleases::releaseKey();
-        if ('' !== $key) {
+        if ($isSigned && '' !== $key) {
             $pub = base64_decode($key, true);
             if (false === $pub || SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES !== strlen($pub) || !sodium_crypto_sign_verify_detached($signature, self::message($m), $pub)) {
                 throw new ValidationException('The installer signature does not verify with the release key of this portal (' . AgentReleases::fingerprint() . ').');
@@ -167,7 +210,7 @@ final class SigninPackages
             @unlink($target);
             throw new \RuntimeException('The installer changed while it was stored.');
         }
-        $b64 = base64_encode($signature);
+        $b64 = '' === $signature ? '' : base64_encode((string) $signature);
         $store = new JsonStore($dir . '/manifest.json');
         $store->update(static function (array &$m) use ($kind, $version, $sha, $size, $b64): void {
             $m[$kind] = ['version' => $version, 'sha256' => $sha, 'size' => $size, 'signature' => $b64, 'added_at' => time()];
@@ -180,6 +223,6 @@ final class SigninPackages
                 }
             }
         }
-        return ['kind' => $kind, 'version' => $version, 'sha256' => $sha, 'size' => $size];
+        return ['kind' => $kind, 'version' => $version, 'sha256' => $sha, 'size' => $size, 'signed' => '' !== $b64];
     }
 }

@@ -398,7 +398,8 @@ final class EndpointsController extends Controller
                     $this->admin['username'],
                     $values['approval'] ?: 'none'
                 );
-                $trailer = AgentBundle::trailer($portal, $plain, $endpoints->pin(), $caPem);
+                $carried = $asLink ? [] : AgentBundle::carriedPackages($platform, $program);
+                $trailer = AgentBundle::trailer($portal, $plain, $endpoints->pin(), $caPem, $carried);
                 if ($asLink) {
                     [$os, $arch] = explode('/', $platform);
                     $deb = 'deb' === $format ? AgentDeb::build($program['file'], $trailer, $arch, $program['version'], time()) : null;
@@ -424,6 +425,7 @@ final class EndpointsController extends Controller
                         'token' => $token['id'], 'group' => $token['group_id'], 'platform' => $platform, 'format' => $format, 'portal' => $portal,
                         'agent' => $program['source'] . ('' !== $program['version'] ? ' ' . $program['version'] : ''), 'with_ca' => '' !== $caPem,
                         'expires_at' => $token['expires_at'], 'max_uses' => $token['max_uses'], 'approval' => $token['approval'],
+                        'with_installers' => implode(', ', array_map(static fn (array $p): string => $p['kind'] . ' ' . $p['version'], $carried)),
                     ]);
                     [$os, $arch] = explode('/', $platform);
                     $deb = 'deb' === $format ? AgentDeb::build($program['file'], $trailer, $arch, $program['version'], time()) : null;
@@ -434,13 +436,16 @@ final class EndpointsController extends Controller
                     }
                     header('Content-Type: ' . (null !== $deb ? 'application/vnd.debian.binary-package' : 'application/octet-stream'));
                     header('Content-Disposition: attachment; filename="' . $name . '"');
-                    header('Content-Length: ' . (null !== $deb ? strlen($deb) : $program['size'] + strlen($trailer)));
+                    header('Content-Length: ' . (null !== $deb ? strlen($deb) : $program['size'] + array_sum(array_column($carried, 'size')) + strlen($trailer)));
                     header('Cache-Control: no-store');
                     header('X-Content-Type-Options: nosniff');
                     if (null !== $deb) {
                         echo $deb;
                     } else {
                         readfile($program['file']);
+                        foreach ($carried as $package) {
+                            readfile($package['file']);
+                        }
                         echo $trailer;
                     }
                     exit;
@@ -542,13 +547,22 @@ final class EndpointsController extends Controller
                     throw new ValidationException(is_array($file) && in_array($file['error'] ?? 0, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true)
                         ? 'The file is too large for this server.' : 'Choose the installer file.');
                 }
-                if (!is_array($sigFile) || UPLOAD_ERR_OK !== ($sigFile['error'] ?? UPLOAD_ERR_NO_FILE) || !is_uploaded_file((string) $sigFile['tmp_name'])
-                    || !is_array($signed = json_decode((string) file_get_contents((string) $sigFile['tmp_name'], false, null, 0, 8192), true))) {
-                    throw new ValidationException('Choose the installer\'s signature file (.sig.json, made with the release key: sohobotp-agent release sign-package).');
+                if (is_array($sigFile) && UPLOAD_ERR_OK === ($sigFile['error'] ?? UPLOAD_ERR_NO_FILE) && is_uploaded_file((string) $sigFile['tmp_name'])) {
+                    $signed = json_decode((string) file_get_contents((string) $sigFile['tmp_name'], false, null, 0, 8192), true);
+                    if (!is_array($signed) || !array_key_exists('signature', $signed)) {
+                        throw new ValidationException('The signature file is not one made by "sohobotp-agent release sign-package".');
+                    }
+                } else {
+                    // no signature: the installer chosen in the form (agent downloads only)
+                    $choice = $this->post('kind', 32);
+                    $signed = ['kind' => 'vcredist' === $choice ? 'vcredist' : (str_starts_with($choice, 'signin/') ? 'signin' : ''),
+                        'arch' => 'vcredist' === $choice ? 'amd64' : substr($choice, 7), 'version' => $this->post('version', 32)];
                 }
                 $added = SigninPackages::add((string) $file['tmp_name'], $signed);
-                $this->audit->record('signin.package_add', 'success', $added['kind'], ['version' => $added['version'], 'sha256' => $added['sha256'], 'size' => $added['size'], 'via' => 'portal']);
-                Session::flash('success', SigninPackages::KINDS[$added['kind']]['label'] . ' ' . $added['version'] . ' added. Computers whose policy installs Sign-in automatically get it at their next check-in.');
+                $this->audit->record('signin.package_add', 'success', $added['kind'], ['version' => $added['version'], 'sha256' => $added['sha256'], 'size' => $added['size'], 'signed' => $added['signed'], 'via' => 'portal']);
+                Session::flash('success', SigninPackages::KINDS[$added['kind']]['label'] . ' ' . $added['version'] . ' added. ' . ($added['signed']
+                    ? 'Computers whose policy installs Sign-in automatically get it at their next check-in; agent downloads for Windows include it.'
+                    : 'Agent downloads for Windows include it. Not signed: computers do not install or update it by themselves (add its signature file for that).'));
                 $this->redirect('signin-packages');
             } catch (ValidationException $invalid) {
                 $error = $invalid->getMessage();

@@ -73,6 +73,20 @@ type State struct {
 	LostDone string `json:"lost_done,omitempty"`
 	// when an event was last raised, by kind and detail: the same one is not repeated for an hour
 	EventSeen map[string]int64 `json:"event_seen,omitempty"`
+	// Installers carried in the downloaded agent (Windows: SohobOTP Sign-in, Visual C++
+	// runtime), kept in Dir()/bundled until Sign-in is installed with the first configuration.
+	// Written by the install command an administrator ran on this computer.
+	Bundled []BundledPackage `json:"bundled,omitempty"`
+}
+
+// BundledPackage is an installer that came with the downloaded agent.
+type BundledPackage struct {
+	Kind    string `json:"kind"` // signin | vcredist
+	Arch    string `json:"arch"`
+	Version string `json:"version"`
+	SHA256  string `json:"sha256"`
+	Size    int64  `json:"size"`
+	File    string `json:"file"`
 }
 
 // RunMarker notes when the service started or was stopped, and with which version.

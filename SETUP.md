@@ -228,7 +228,18 @@ The installer is then `WixInstall\multiOTPCredentialProviderInstaller\bin\x64\Re
 Create the break-glass account (`net user breakglass <password> /add` as administrator), keep a
 second session open while testing.
 
-**Easiest: let the agent install SohobOTP Sign-in.** The agent runs these installers as SYSTEM,
+**Simplest: one download with everything inside.** The portal image ships SohobOTP Sign-in
+(`windows-signin/dist`) and downloads Microsoft's Visual C++ runtime while it is built; at its
+first start the portal adds both under **Computers → Windows sign-in installers** (an installer
+you add there yourself is never replaced). **Download for Windows** on the **Download agent**
+page then gives one file with the agent, Sign-in and the runtime inside (the page says "with
+SohobOTP Sign-in …"; it needs agent programs built from this version). Run it as administrator on the computer: the agent
+enrols, keeps the installers in its own folder, and installs Sign-in together with its settings
+as soon as its first configuration arrives (after the approval, when the token needs one).
+Nothing to sign for this: the administrator who runs the file chooses to install what came with
+it. Updating Sign-in later on many computers is the automatic way below.
+
+**Automatic install and updates from the portal.** The agent runs these installers as SYSTEM,
 so it accepts only installers signed with the same offline release key as the agent itself.
 On the computer that keeps the release key, sign each installer from this kit (and Microsoft's
 Visual C++ runtime, from https://aka.ms/vs/17/release/vc_redist.x64.exe, with its file version):

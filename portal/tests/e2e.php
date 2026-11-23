@@ -1656,6 +1656,28 @@ $armProgram = (string) file_get_contents(Portal\AgentBundle::programsDir() . '/s
 check('download agent: Windows on ARM download is the ARM64 program plus settings', 200 === $admin->status && str_starts_with($admin->body, $armProgram) && str_ends_with($admin->body, Portal\AgentBundle::MAGIC)
     && (bool) preg_match('/filename="sohobotp-agent-[A-Za-z0-9]+-arm64\.exe"/', $admin->headers['content-disposition'][0] ?? ''), json_encode($admin->headers['content-disposition'] ?? null));
 
+// An agent that reads installers in its download (0.3.5+): the Windows download carries SohobOTP Sign-in
+$armFile = Portal\AgentBundle::programsDir() . '/sohobotp-agent-windows-arm64.exe';
+file_put_contents($armFile, $armProgram . Portal\AgentBundle::PACKAGES_SUPPORT);
+$armSignin = Portal\SigninPackages::all()['signin/arm64'] ?? null;
+$admin->get('/portal/index.php?r=agent-download');
+check('download agent: the page says the Windows download includes SohobOTP Sign-in', str_contains($admin->body, 'with SohobOTP Sign-in ' . ($armSignin['version'] ?? '?')));
+$admin->post('/portal/index.php?r=agent-download', $downloadForm + ['platform' => 'windows/arm64']);
+$withSignin = $admin->body;
+$armPlain = $armProgram . Portal\AgentBundle::PACKAGES_SUPPORT;
+$v2Raw = substr($withSignin, -52 - unpack('N', substr($withSignin, -20, 4))[1], unpack('N', substr($withSignin, -20, 4))[1]);
+$v2 = json_decode($v2Raw, true);
+$msiBytes = null !== $armSignin ? (string) file_get_contents($armSignin['file']) : '';
+check('download agent: program, then the Sign-in installer for its processor, then settings version 2 naming it by size and SHA-256',
+    null !== $armSignin && str_starts_with($withSignin, $armPlain) && substr($withSignin, strlen($armPlain), strlen($msiBytes)) === $msiBytes
+    && 2 === ($v2['v'] ?? 0) && 'signin' === ($v2['packages'][0]['kind'] ?? '') && 'arm64' === ($v2['packages'][0]['arch'] ?? '')
+    && $armSignin['sha256'] === ($v2['packages'][0]['sha256'] ?? '') && strlen($msiBytes) === ($v2['packages'][0]['size'] ?? 0)
+    && strlen($withSignin) === strlen($armPlain) + strlen($msiBytes) + strlen($v2Raw) + 52 && (int) ($admin->headers['content-length'][0] ?? 0) === strlen($withSignin), substr($v2Raw, 0, 300));
+$admin->get('/portal/index.php?r=agent-download');
+$admin->post('/portal/index.php?r=agent-download', $downloadForm + ['platform' => 'linux/amd64']);
+check('download agent: never for Linux', 1 === (json_decode(substr($admin->body, strlen($plainProgram), unpack('N', substr($admin->body, -20, 4))[1]), true)['v'] ?? 0));
+file_put_contents($armFile, $armProgram);
+
 // Debian package: ar archive (debian-binary, control.tar.gz, data.tar.gz) with the downloaded agent inside
 $admin->get('/portal/index.php?r=agent-download');
 $admin->post('/portal/index.php?r=agent-download', $downloadForm + ['platform' => 'linux/amd64/deb']);

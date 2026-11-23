@@ -25,6 +25,7 @@
  *       release for the same platform is preferred when there is one
  *       signed agent releases for self-update (sign them OFFLINE: sohobotp-agent release sign)
  *   php portal/bin/portal-admin.php signin-package-add --file=SohobOTPSignIn.msi --signature=SohobOTPSignIn.msi.sig.json
+ *   php portal/bin/portal-admin.php signin-package-add --file=SohobOTPSignIn.msi --kind=signin/amd64 --version=1.0.4.0   (not signed: agent downloads only)
  *       installers the agent installs by itself on Windows (computer policy "Install and update
  *       SohobOTP Sign-in automatically"), each with its signature file from the OFFLINE release key
  *       (sohobotp-agent release sign-package --kind signin|vcredist --arch amd64|arm64 --version ...);
@@ -270,13 +271,27 @@ try {
             break;
 
         case 'signin-package-add':
-            $signed = json_decode((string) @file_get_contents((string) ($options['signature'] ?? ''), false, null, 0, 8192), true);
-            if (!is_array($signed)) {
-                fail('--signature=FILE: the installer\'s signature file (sohobotp-agent release sign-package).');
+            if (isset($options['signature'])) {
+                $signed = json_decode((string) @file_get_contents((string) $options['signature'], false, null, 0, 8192), true);
+                if (!is_array($signed) || !array_key_exists('signature', $signed)) {
+                    fail('--signature=FILE: the installer\'s signature file (sohobotp-agent release sign-package).');
+                }
+            } else { // not signed: agent downloads only (--kind=signin/amd64|signin/arm64|vcredist --version=...)
+                $choice = (string) ($options['kind'] ?? '');
+                $signed = ['kind' => 'vcredist' === $choice ? 'vcredist' : (str_starts_with($choice, 'signin/') ? 'signin' : ''),
+                    'arch' => 'vcredist' === $choice ? 'amd64' : substr($choice, 7), 'version' => (string) ($options['version'] ?? '')];
             }
             $added = Portal\SigninPackages::add((string) ($options['file'] ?? ''), $signed);
             $audit->record('signin.package_add', 'success', $added['kind'], ['version' => $added['version'], 'sha256' => $added['sha256'], 'size' => $added['size']]);
-            out('Installer stored: ' . Portal\SigninPackages::KINDS[$added['kind']]['label'] . ' ' . $added['version'] . ' (' . $added['size'] . ' bytes, SHA-256 ' . $added['sha256'] . ').');
+            out('Installer stored: ' . Portal\SigninPackages::KINDS[$added['kind']]['label'] . ' ' . $added['version'] . ' (' . $added['size'] . ' bytes, SHA-256 ' . $added['sha256'] . ')'
+                . ($added['signed'] ? '.' : ', not signed: in agent downloads only.'));
+            break;
+
+        case 'signin-package-seed': // container start: the installers shipped with the image
+            foreach (Portal\SigninPackages::seed() as $line) {
+                $audit->record('signin.package_add', 'success', '', ['installer' => $line, 'via' => 'shipped with the portal']);
+                out('Installer added (shipped with the portal): ' . $line);
+            }
             break;
 
         case 'signin-package-list':

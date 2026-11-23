@@ -591,6 +591,18 @@ use Portal\AgentBundle;
 $caVector = "-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUTEST\n-----END CERTIFICATE-----\n";
 $trailer = AgentBundle::trailer('https://otp.example.test:8443', 'sohobenrol_0123456789abcdef', str_repeat('ab', 32), $caVector);
 check('agent download: settings block equals the vector the agent tests read', $trailer === file_get_contents(PORTAL_ROOT . '/../agent/internal/bundle/testdata/portal-trailer.bin'));
+$vectorMsi = str_repeat('MSI', 3000);
+$trailerV2 = AgentBundle::trailer('https://otp.example.test:8443', 'sohobenrol_0123456789abcdef', str_repeat('ab', 32), '',
+    [['kind' => 'signin', 'arch' => 'amd64', 'version' => '1.0.4.0', 'sha256' => hash('sha256', $vectorMsi), 'size' => strlen($vectorMsi), 'file' => '/not/in/the/settings']]);
+check('agent download with Sign-in: settings version 2 equal the vector the agent tests read (no file path inside)', $trailerV2 === file_get_contents(PORTAL_ROOT . '/../agent/internal/bundle/testdata/portal-trailer-v2.bin') && !str_contains($trailerV2, '/not/in'));
+$marked = tempnam(sys_get_temp_dir(), 'agent');
+file_put_contents($marked, str_repeat('x', 1048570) . AgentBundle::PACKAGES_SUPPORT . str_repeat('y', 100));
+$unmarked = tempnam(sys_get_temp_dir(), 'agent');
+file_put_contents($unmarked, str_repeat('x', 2000000));
+check('agent download: only an agent that reads installers gets them (marker found across chunks)', AgentBundle::readsPackages($marked) && !AgentBundle::readsPackages($unmarked)
+    && [] === AgentBundle::carriedPackages('windows/amd64', ['file' => $unmarked]) && [] === AgentBundle::carriedPackages('linux/amd64', ['file' => $marked]));
+unlink($marked);
+unlink($unmarked);
 $noCa = AgentBundle::trailer('https://otp.example.test', 'tok', 'pin', '');
 check('agent download: no CA entry for a publicly trusted portal', !str_contains($noCa, 'ca_pem') && str_ends_with($noCa, AgentBundle::MAGIC));
 $len = unpack('N', substr($noCa, -20, 4))[1];
@@ -734,7 +746,10 @@ file_put_contents($msi, "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1" . random_bytes(150000
 $pkg = ['kind' => 'signin', 'arch' => 'amd64', 'version' => '1.0.4.0', 'sha256' => hash_file('sha256', $msi), 'size' => filesize($msi)];
 $signPkg = static fn (array $m, string $secret): array => $m + ['signature' => base64_encode(sodium_crypto_sign_detached(Portal\SigninPackages::message($m), $secret))];
 check('installer: package message as the agent signs it', "sohobotp-package-v1\nsignin\namd64\n1.0.4.0\n{$pkg['sha256']}\n{$pkg['size']}" === Portal\SigninPackages::message($pkg));
-check('installer: no signature refused', throws(static fn () => Portal\SigninPackages::add($msi, $pkg), ValidationException::class));
+$unsigned = Portal\SigninPackages::add($msi, ['kind' => 'signin', 'arch' => 'amd64', 'version' => '1.0.4.0']);
+check('installer without a signature: stored for agent downloads only, never offered to computers', false === $unsigned['signed']
+    && '' === (Portal\SigninPackages::all()['signin/amd64']['signature'] ?? '-') && !isset(Portal\SigninPackages::policy()['signin_packages']['amd64']));
+check('installer: a signature file with no signature refused', throws(static fn () => Portal\SigninPackages::add($msi, ['signature' => ''] + $pkg), ValidationException::class));
 check('installer: signed with another key refused', throws(static fn () => Portal\SigninPackages::add($msi, $signPkg($pkg, sodium_crypto_sign_secretkey(sodium_crypto_sign_keypair()))), ValidationException::class));
 check('installer: signature for another version refused', throws(static fn () => Portal\SigninPackages::add($msi, ['version' => '9.0.0.0'] + $signPkg($pkg, sodium_crypto_sign_secretkey($relKeys))), ValidationException::class));
 check('installer: signature for another processor refused', throws(static fn () => Portal\SigninPackages::add($msi, ['arch' => 'arm64'] + $signPkg($pkg, sodium_crypto_sign_secretkey($relKeys))), ValidationException::class));
@@ -744,6 +759,21 @@ check('installer: stored, and the policy carries the release signature', '1.0.4.
 (new Portal\JsonStore(Portal\SigninPackages::dir() . '/manifest.json'))->update(static function (array &$m): void { unset($m['signin/amd64']['signature']); });
 check('installer: one added before signatures were required is not offered to computers', !isset(Portal\SigninPackages::policy()['signin_packages']['amd64']) && isset(Portal\SigninPackages::all()['signin/amd64']));
 unlink($msi);
+$shipped = sys_get_temp_dir() . '/shipped-' . bin2hex(random_bytes(4));
+mkdir($shipped);
+file_put_contents("$shipped/SohobOTPSignIn_arm64.msi", "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1" . random_bytes(120000));
+$armPkg = ['kind' => 'signin', 'arch' => 'arm64', 'version' => '1.0.4.0', 'sha256' => hash_file('sha256', "$shipped/SohobOTPSignIn_arm64.msi"), 'size' => filesize("$shipped/SohobOTPSignIn_arm64.msi")];
+file_put_contents("$shipped/SohobOTPSignIn_arm64.msi.sig.json", json_encode($signPkg($armPkg, sodium_crypto_sign_secretkey($relKeys))));
+file_put_contents("$shipped/SohobOTPSignIn.msi", "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1" . random_bytes(120000));
+file_put_contents("$shipped/vc_redist.x64.exe", 'MZ' . random_bytes(120000)); // no version resource: left for an administrator
+$hadAmd = Portal\SigninPackages::all()['signin/amd64']['sha256'] ?? '';
+$seeded = Portal\SigninPackages::seed($shipped);
+check('shipped installers: Sign-in for ARM added signed, the one an administrator added kept, an unusable runtime skipped',
+    1 === count($seeded) && str_contains($seeded[0], 'Windows on ARM') && '' !== (Portal\SigninPackages::all()['signin/arm64']['signature'] ?? '')
+    && $hadAmd === (Portal\SigninPackages::all()['signin/amd64']['sha256'] ?? '') && !isset(Portal\SigninPackages::all()['vcredist']), json_encode($seeded));
+check('shipped installers: added only once', [] === Portal\SigninPackages::seed($shipped));
+array_map('unlink', glob("$shipped/*"));
+rmdir($shipped);
 
 // --- Group Policy kit (zip made by the portal)
 $unzip = static function (string $zip): array {
