@@ -119,3 +119,21 @@ func TestSigninPlanNeedsReleaseSignature(t *testing.T) {
 		t.Error("an agent built without a release key must install nothing by itself")
 	}
 }
+
+// TestSigninUpToDateNeedsNoReleaseKey: Sign-in already at the policy's version (installed with
+// the download, or by hand) is no failure for an agent built without a release key.
+func TestSigninUpToDateNeedsNoReleaseKey(t *testing.T) {
+	old := release.PublicKey
+	t.Cleanup(func() { release.PublicKey = old })
+	release.PublicKey = ""
+	p := &protocol.WindowsPolicy{SigninPackages: map[string]protocol.Package{"amd64": pkgFor("x64 msi", "1.0.4.0", "amd64")}}
+	if pkg, _, err := signinPlan(p, "amd64", "1.0.4.0"); pkg != nil || err != nil {
+		t.Fatalf("up to date: nothing to do, got %v %v", pkg, err)
+	}
+	if pkg, _, err := signinPlan(p, "amd64", "1.0.5.0"); pkg != nil || err != nil {
+		t.Fatalf("newer installed: kept, got %v %v", pkg, err)
+	}
+	if _, _, err := signinPlan(p, "amd64", "1.0.3.0"); err == nil {
+		t.Fatal("an update still needs the release key")
+	}
+}

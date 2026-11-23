@@ -96,16 +96,20 @@ func signinPlan(p *protocol.WindowsPolicy, arch, installed string) (*protocol.Pa
 	if err := validPackage(&pkg); err != nil {
 		return nil, "", err
 	}
+	note := ""
+	switch {
+	case installed == "":
+		note = "installing SohobOTP Sign-in " + pkg.Version
+	case versionLess(installed, pkg.Version):
+		note = "updating SohobOTP Sign-in " + installed + " to " + pkg.Version
+	case versionLess(pkg.Version, installed):
+		return nil, "SohobOTP Sign-in " + installed + " is newer than the portal's " + pkg.Version + ": kept", nil
+	default:
+		return nil, "", nil // up to date: nothing to run, no signature needed
+	}
+	// only an installer that will run needs the release key's signature
 	if err := checkPackageSignature("signin", arch, &pkg); err != nil {
 		return nil, "", err
 	}
-	switch {
-	case installed == "":
-		return &pkg, "installing SohobOTP Sign-in " + pkg.Version, nil
-	case versionLess(installed, pkg.Version):
-		return &pkg, "updating SohobOTP Sign-in " + installed + " to " + pkg.Version, nil
-	case versionLess(pkg.Version, installed):
-		return nil, "SohobOTP Sign-in " + installed + " is newer than the portal's " + pkg.Version + ": kept", nil
-	}
-	return nil, "", nil // up to date
+	return &pkg, note, nil
 }
