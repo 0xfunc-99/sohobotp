@@ -22,6 +22,8 @@ final class ApiKeys
         'users.write'    => 'Create, change, unlock, delete users; move them between Symantec VIP and SohobOTP',
         'tokens.write'   => 'Enrol authenticators (returns the provisioning link)',
         'auth.check'     => 'Check a user\'s code (for other applications)',
+        'auth.login'     => 'Check a user\'s directory password and code (login gateway, web applications)',
+        'gateway.read'   => 'Read the websites of the login gateway',
         'endpoints.read' => 'Read endpoints (machines with the agent)',
         'radius.read'    => 'Read RADIUS servers and server groups (no secrets)',
         'audit.read'     => 'Read the audit trail',

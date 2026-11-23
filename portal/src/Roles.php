@@ -22,7 +22,7 @@ final class Roles
             'description' => 'Manages users, tokens, directory sync, RADIUS and endpoints. Cannot manage administrators.',
             'permissions' => [
                 'dashboard.view', 'users.view', 'users.manage', 'tokens.view', 'tokens.manage',
-                'sync.view', 'sync.run', 'directory.manage', 'radius.view', 'radius.manage',
+                'sync.view', 'sync.run', 'directory.manage', 'radius.view', 'radius.manage', 'websites.view', 'websites.manage',
                 'endpoints.view', 'endpoints.manage', 'audit.view', 'settings.view',
             ],
         ],
@@ -35,7 +35,7 @@ final class Roles
             'label'       => 'Auditor',
             'description' => 'Read-only access, including the audit trail.',
             'permissions' => [
-                'dashboard.view', 'users.view', 'tokens.view', 'sync.view', 'radius.view',
+                'dashboard.view', 'users.view', 'tokens.view', 'sync.view', 'radius.view', 'websites.view',
                 'endpoints.view', 'audit.view', 'settings.view',
             ],
         ],

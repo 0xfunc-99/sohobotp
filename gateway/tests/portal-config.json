@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "login_host": "login.test",
+  "hours": 8,
+  "sites": [
+    {"id": "w-crm", "name": "CRM", "host": "crm.test", "upstream": "http://site:8000", "allow": ["group:Finance"], "password": true, "user_header": "X-WEBAUTH-USER", "hours": 8},
+    {"id": "w-wiki", "name": "Wiki", "host": "wiki.test", "upstream": "http://site:8000", "allow": ["*"], "password": true, "hours": 8},
+    {"id": "w-code", "name": "Code only", "host": "code.test", "upstream": "http://site:8000", "allow": ["bob"], "password": false, "hours": 8}
+  ]
+}

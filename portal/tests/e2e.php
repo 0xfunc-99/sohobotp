@@ -759,6 +759,23 @@ $directoryResult = engine_check('alice', 'alice-test-password' . next_code($alic
 check('directory password + code accepted (generic LDAP)', 0 === $directoryResult, 'engine result ' . $directoryResult);
 check('wrong directory password refused', 0 !== engine_check('alice', 'wrong-password' . next_code($aliceSecret, $aliceStep)));
 
+// the same as the login gateway asks it: POST /v1/auth/login, password and code in their own fields
+$gatewayAsk = static function (string $user, string $password, string $code): array {
+    Portal\MultiotpService::reset();
+    return Portal\Api::route('POST', '/v1/auth/login', ['user' => $user, 'password' => $password, 'code' => $code], ['name' => 'e2e', 'scopes' => ['auth.login']])[1];
+};
+$reply = $gatewayAsk('alice', 'wrong-password', next_code($aliceSecret, $aliceStep));
+check('auth/login: wrong directory password refused (login format "directory": password checked by LDAP bind)', 'rejected' === ($reply['result'] ?? ''), json_encode($reply));
+$reply = $gatewayAsk('alice@example.test', 'alice-test-password', next_code($aliceSecret, $aliceStep));
+check('auth/login: user@domain, directory password and code accepted (login format "directory")', 'accepted' === ($reply['result'] ?? '') && 'alice' === ($reply['user'] ?? ''), json_encode($reply));
+check('carol types something in front of the code for RADIUS: not asked on websites, as at the Windows sign-in', 'code' !== ((new Portal\Users())->get('carol')['login_format'] ?? 'code'), (string) ((new Portal\Users())->get('carol')['login_format'] ?? ''));
+$reply = $gatewayAsk('carol', 'wrong-password', next_code($carolSeed, $carolStep));
+check('auth/login: right code but wrong directory password refused', 'rejected' === ($reply['result'] ?? ''), json_encode($reply));
+$reply = $gatewayAsk('carol', 'carol-test-password', next_code($carolSeed, $carolStep));
+check('auth/login: directory password checked against LDAP, then the code: accepted', 'accepted' === ($reply['result'] ?? ''), json_encode($reply));
+check('auth/login: audit says why, never the password', str_contains((string) file_get_contents(Portal\Config::auditFile()), 'wrong directory password')
+    && !str_contains((string) file_get_contents(Portal\Config::auditFile()), 'carol-test-password'));
+
 // ---------------------------------------------------------------- stage 4: endpoints, enrolment, agent API
 require __DIR__ . '/AgentSim.php';
 $admin->get('/portal/index.php?r=endpoints');
@@ -1488,7 +1505,7 @@ check('API: code check of a disabled user is not accepted', 200 === $api->status
 $call('PATCH', '/v1/users/api.created', ['enabled' => true]);
 $apiStep = null;
 $reply = $call('POST', '/v1/auth/check', ['user' => 'api.created', 'code' => next_code($apiSeed, $apiStep)]);
-check('API: right code accepted', 'accepted' === ($reply['result'] ?? ''), $api->body);
+check('API: right code accepted, with the user\'s groups', 'accepted' === ($reply['result'] ?? '') && ['VPN-Users'] === ($reply['groups'] ?? null), $api->body);
 $reply = $call('POST', '/v1/auth/check', ['user' => 'api.created', 'code' => '000000' === Portal\Totp::code($apiSeed, intdiv(time(), 30)) ? '111111' : '000000']);
 check('API: wrong code rejected', 'rejected' === ($reply['result'] ?? ''), $api->body);
 $reply = $call('POST', '/v1/auth/check', ['user' => 'nobody.here', 'code' => '123456']);
@@ -1527,6 +1544,77 @@ for ($i = 0; $i < 21; $i++) {
     $prober->raw('GET', '/portal/api.php/v1/users', null, ['Authorization' => 'Bearer sohob_' . bin2hex(random_bytes(6)) . '_' . str_repeat('y', 32)]);
 }
 check('API: guessing keys from one address is blocked (429)', 429 === $prober->status);
+// ---------------------------------------------------------------- Websites (login gateway)
+$admin->get('/portal/index.php?r=websites');
+check('Websites page: empty list, and says no gateway key exists yet', 200 === $admin->status && str_contains($admin->body, 'No websites yet') && str_contains($admin->body, 'No login gateway can use this list yet'));
+$siteForm = ['name' => 'CRM', 'host' => 'CRM.example.test', 'upstream' => 'http://10.0.0.15:8080/', 'everyone' => '', 'groups' => 'Finance, IT admins',
+    'users' => "Alice\nbob", 'password' => '1', 'user_header' => 'X-WEBAUTH-USER', 'verify_tls' => '', 'enabled' => '1', 'description' => 'Sales'];
+$admin->get('/portal/index.php?r=website');
+$admin->post('/portal/index.php?r=website', $siteForm);
+check('website added', 303 === $admin->status, $admin->status . ' ' . substr(strip_tags($admin->body), 0, 300));
+$admin->get('/portal/index.php?r=website');
+$admin->post('/portal/index.php?r=website', ['host' => 'https://crm.example.test/app'] + $siteForm);
+check('website address with a scheme or path refused', 200 === $admin->status && str_contains($admin->body, 'Type an address such as crm.example.com'));
+$admin->get('/portal/index.php?r=website');
+$admin->post('/portal/index.php?r=website', ['name' => 'CRM copy'] + $siteForm);
+check('two websites on one address refused', str_contains($admin->body, 'The website CRM already uses crm.example.test'));
+$admin->get('/portal/index.php?r=website');
+$admin->post('/portal/index.php?r=website', ['name' => 'Nobody', 'host' => 'nobody.example.test', 'groups' => '', 'users' => ''] + $siteForm);
+check('a website nobody may open refused', str_contains($admin->body, 'Choose who may open the website'));
+$admin->get('/portal/index.php?r=website');
+$admin->post('/portal/index.php?r=website', ['name' => 'Old app', 'host' => 'old.example.test', 'upstream' => 'https://old.internal:8443', 'everyone' => '1', 'enabled' => ''] + $siteForm);
+$admin->get('/portal/index.php?r=websites');
+check('websites listed with address, sign-in and status', str_contains($admin->body, 'https://crm.example.test') && str_contains($admin->body, 'Password + code') && str_contains($admin->body, 'Groups: Finance, IT admins') && str_contains($admin->body, '>off</span>'));
+$admin->get('/portal/index.php?r=websites&q=old.example');
+check('websites search', str_contains($admin->body, 'old.example.test') && !str_contains($admin->body, 'crm.example.test</code>'));
+$admin->get('/portal/index.php?r=websites');
+$admin->post('/portal/index.php?r=websites', ['login_host' => 'crm.example.test', 'hours' => '10']);
+check('sign-in address cannot be a website\'s address', str_contains($admin->body, 'already the address of the website CRM'));
+$admin->get('/portal/index.php?r=websites');
+$admin->post('/portal/index.php?r=websites', ['login_host' => 'Login.Example.Test', 'hours' => '10']);
+check('single sign-on address and session length saved', 303 === $admin->status);
+$admin->get('/portal/index.php?r=websites');
+preg_match_all('/r=website&amp;id=([0-9a-f]{12})/', $admin->body, $siteIds);
+$help->get('/portal/index.php?r=websites');
+check('helpdesk cannot open Websites', 403 === $help->status);
+
+$gatewayKey = $newKey(['name' => 'Login gateway', 'scopes' => ['auth.login', 'gateway.read']]);
+$reply = $call('GET', '/v1/gateway/config', null, $gatewayKey);
+$crmSite = $reply['sites'][0] ?? [];
+check('API: gateway config, enabled websites only, allowed users and groups', 200 === $api->status && 'login.example.test' === ($reply['login_host'] ?? '') && 10 === ($reply['hours'] ?? 0)
+    && 1 === count($reply['sites'] ?? []) && 'crm.example.test' === ($crmSite['host'] ?? '') && 'http://10.0.0.15:8080' === ($crmSite['upstream'] ?? '')
+    && ['alice', 'bob', 'group:Finance', 'group:IT admins'] === ($crmSite['allow'] ?? null) && true === ($crmSite['password'] ?? null) && 'X-WEBAUTH-USER' === ($crmSite['user_header'] ?? ''), $api->body);
+$call('GET', '/v1/gateway/config');
+check('API: gateway config needs the gateway.read permission', 403 === $api->status);
+$admin->get('/portal/index.php?r=websites');
+check('Websites page: a gateway key exists now', !str_contains($admin->body, 'No login gateway can use this list yet'));
+$call('POST', '/v1/auth/login', ['user' => 'x', 'code' => '123456'], $gatewayKey);
+check('API: password + code check needs all three fields', 422 === $api->status);
+$reply = $call('POST', '/v1/auth/login', ['user' => 'nobody.here', 'password' => 'x', 'code' => '123456'], $gatewayKey);
+check('API: password + code, unknown user', 'unknown' === ($reply['result'] ?? ''));
+$reply = $call('POST', '/v1/users', ['user' => 'local.only']);
+parse_str((string) parse_url((string) ($reply['provisioning_uri'] ?? ''), PHP_URL_QUERY), $localQuery);
+$localStep = null;
+$reply = $call('POST', '/v1/auth/login', ['user' => 'local.only', 'password' => 'anything', 'code' => next_code(base32_decode((string) ($localQuery['secret'] ?? '')), $localStep)], $gatewayKey);
+check('API: password + code refused for a user that is not from the directory', 200 === $api->status && 'rejected' === ($reply['result'] ?? ''), $api->body);
+$call('POST', '/v1/auth/login', ['user' => 'local.only', 'password' => 'x', 'code' => '123456']);
+check('API: password + code check needs the auth.login permission', 403 === $api->status);
+$call('DELETE', '/v1/users/local.only');
+
+$admin->get('/portal/index.php?r=website&id=' . ($siteIds[1][0] ?? ''));
+$admin->post('/portal/index.php?r=website&id=' . ($siteIds[1][0] ?? ''), ['name' => 'CRM (sales)'] + $siteForm);
+check('website changed', 303 === $admin->status);
+foreach ($siteIds[1] as $id) {
+    $admin->get('/portal/index.php?r=websites');
+    $admin->post('/portal/index.php?r=website-delete', ['id' => $id]);
+}
+$reply = $call('GET', '/v1/gateway/config', null, $gatewayKey);
+check('websites removed: the gateway list is empty', 200 === $api->status && [] === ($reply['sites'] ?? null));
+$auditText = (string) file_get_contents(Portal\Config::auditFile());
+check('audit: websites added, changed, removed; password + code checks with the reason, never the password',
+    str_contains($auditText, '"action":"website.create"') && str_contains($auditText, '"action":"website.update"') && str_contains($auditText, '"action":"website.delete"')
+    && str_contains($auditText, '"action":"website.settings"') && str_contains($auditText, 'not a directory user') && !str_contains($auditText, '"anything"'));
+
 $admin->get('/portal/index.php?r=api-keys');
 $keyIds = [];
 preg_match_all('/name="id" value="([0-9a-f]{12})"/', $admin->body, $keyIds);

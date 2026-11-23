@@ -12,6 +12,7 @@ return static function (string $name, string $class = 'nav-icon'): string {
         'tokens' => '<rect x="6" y="2.5" width="12" height="19" rx="3"/><path d="M9.5 7h5M9.5 10.5h5"/><circle cx="12" cy="16.5" r="1.5"/>',
         'directory' => '<rect x="9" y="2.5" width="6" height="5" rx="1"/><rect x="2.5" y="16.5" width="6" height="5" rx="1"/><rect x="15.5" y="16.5" width="6" height="5" rx="1"/><path d="M12 7.5V12M5.5 16.5V12h13v4.5"/>',
         'radius' => '<rect x="3" y="3.5" width="18" height="7" rx="2"/><rect x="3" y="13.5" width="18" height="7" rx="2"/><path d="M7 7h.01M7 17h.01M11 7h6M11 17h6"/>',
+        'websites' => '<circle cx="12" cy="12" r="9.5"/><path d="M2.5 12h19M12 2.5c2.6 2.7 3.9 5.9 3.9 9.5s-1.3 6.8-3.9 9.5c-2.6-2.7-3.9-5.9-3.9-9.5s1.3-6.8 3.9-9.5z"/>',
         'endpoints' => '<rect x="2.5" y="3.5" width="19" height="13" rx="2"/><path d="M8 20.5h8M12 16.5v4"/>',
         'admins' => '<path d="M12 2.5l7.5 3v6c0 4.6-3.1 8.4-7.5 10-4.4-1.6-7.5-5.4-7.5-10v-6z"/><path d="M9 12l2 2 4-4"/>',
         'api-keys' => '<circle cx="8" cy="15" r="4.5"/><path d="M11.2 11.8L20.5 2.5M17 6l3 3M14.5 8.5l2 2"/>',

@@ -100,6 +100,7 @@ final class App
         $tokens = new TokensController($this->admin, $this->audit, $this->view);
         $directory = new DirectoryController($this->admin, $this->audit, $this->view);
         $radius = new RadiusController($this->admin, $this->audit, $this->view);
+        $websites = new WebsitesController($this->admin, $this->audit, $this->view);
         $endpoints = new EndpointsController($this->admin, $this->audit, $this->view);
         $apiKeys = new ApiKeysController($this->admin, $this->audit, $this->view);
         $database = new DatabaseController($this->admin, $this->audit, $this->view);
@@ -116,6 +117,9 @@ final class App
             'radius-apply'         => $radius->apply(),
             'radius-diagnostics'   => $radius->diagnostics(),
             'radius-vip'           => $radius->vip(),
+            'websites'             => $websites->index(),
+            'website'              => $websites->site(),
+            'website-delete'       => $websites->delete(),
             'endpoints'             => $endpoints->index(),
             'endpoint'              => $endpoints->endpoint(),
             'endpoint-groups'       => $endpoints->groups(),

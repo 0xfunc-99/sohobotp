@@ -4,7 +4,7 @@
   <p>Automation and other applications use the API at <code>https://<?= e((string) ($_SERVER['HTTP_HOST'] ?? 'portal')) ?>/portal/api.php/v1/…</code>
     with <code>Authorization: Bearer &lt;key&gt;</code>. Every change made with a key is in the audit trail as <code>api:&lt;key name&gt;</code>.
     Calls: <code>GET /v1/users</code>, <code>GET|PATCH|DELETE /v1/users/{user}</code>, <code>POST /v1/users</code>,
-    <code>POST /v1/users/{user}/unlock|enroll|route</code>, <code>POST /v1/auth/check</code>, <code>GET /v1/endpoints</code>,
+    <code>POST /v1/users/{user}/unlock|enroll|route</code>, <code>POST /v1/auth/check</code>, <code>POST /v1/auth/login</code>, <code>GET /v1/gateway/config</code>, <code>GET /v1/endpoints</code>,
     <code>GET /v1/radius/servers</code>, <code>GET /v1/audit</code>, <code>GET /v1/me</code>, <code>GET /v1/health</code> (portal/README.md).</p>
 </section>
 

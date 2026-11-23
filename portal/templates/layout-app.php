@@ -5,7 +5,7 @@
 
   // Sidebar sections. Entries the role cannot use are already left out of $nav; unknown entries go to "More".
   $sectionOf = [
-      'dashboard' => '', 'users' => '', 'directory' => '', 'radius' => '', 'endpoints' => '', 'agent-download' => '',
+      'dashboard' => '', 'users' => '', 'directory' => '', 'radius' => '', 'websites' => '', 'endpoints' => '', 'agent-download' => '',
       'tokens' => 'Advanced', 'admins' => 'Advanced', 'audit' => 'Advanced', 'api-keys' => 'Advanced',
       'database' => 'Advanced', 'ha' => 'Advanced', 'account' => 'You',
   ];
@@ -52,6 +52,7 @@
       'tokens' => 'Key fobs (hardware tokens) that show a code, and the users who carry them.',
       'directory' => 'Connect Active Directory (or LDAP) so users are added, updated and disabled automatically.',
       'radius' => 'VPNs, firewalls and Wi-Fi that ask for a SohobOTP code when someone signs in.',
+      'websites' => 'Websites that ask for the directory password and a SohobOTP code, through the login gateway.',
       'endpoints' => 'Windows and Linux computers that ask for a SohobOTP code at sign-in, and their policies.',
       'agent-download' => 'Download the agent for a Windows or Linux computer. Run it there: it joins SohobOTP by itself, nothing to type.',
       'admins' => 'People who can sign in to this portal, and what each role may do.',

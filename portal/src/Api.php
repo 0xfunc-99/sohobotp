@@ -21,7 +21,10 @@ defined('PORTAL_ROOT') || exit;
  *   POST   /v1/users/{user}/unlock                      users.write
  *   POST   /v1/users/{user}/route   {"route": "sohobotp"|"vip"}  users.write (Symantec VIP)
  *   POST   /v1/users/{user}/enroll                      tokens.write (returns provisioning_uri)
- *   POST   /v1/auth/check           {"user", "code"}    auth.check   accepted|rejected|locked|unknown
+ *   POST   /v1/auth/check           {"user", "code"}    auth.check   accepted|rejected|locked|disabled|unknown
+ *   POST   /v1/auth/login           {"user", "password", "code"}  auth.login  the same results; the
+ *                                   password is the user's directory (AD/LDAP) password
+ *   GET    /v1/gateway/config                           gateway.read (websites of the login gateway)
  *   GET    /v1/endpoints                                endpoints.read
  *   GET    /v1/radius/servers                           radius.read  (no secrets)
  *   GET    /v1/audit?action=&limit=                     audit.read
@@ -195,25 +198,51 @@ final class Api
 
             case 'POST v1/auth/check':
                 $need('auth.check');
-                $user = mb_substr(trim((string) ($body['user'] ?? '')), 0, 128);
+                $typed = mb_substr(trim((string) ($body['user'] ?? '')), 0, 128);
                 $code = mb_substr(trim((string) ($body['code'] ?? '')), 0, 256);
-                if ('' === $user || '' === $code) {
+                if ('' === $typed || '' === $code) {
                     throw new ApiError('invalid', 422, '"user" and "code" are required.');
                 }
+                $user = self::resolveUser($users, $typed);
                 $result = 'unknown';
-                if ($users->exists($user)) {
+                $groups = [];
+                if (null !== $user) {
                     $engine = MultiotpService::get();
                     $engine->SetUser($user);
-                    $rc = (int) $engine->CheckToken($code);
-                    $result = match (true) {
-                        0 === $rc                                 => 'accepted',
-                        in_array($rc, [24, 25], true)             => 'locked',   // locked or delayed after failures
-                        38 === $rc                                => 'disabled',
-                        default                                   => 'rejected',
-                    };
+                    $result = self::codeResult((int) $engine->CheckToken($code));
+                    $groups = 'accepted' === $result ? self::groupsOf($engine) : [];
                 }
-                $audit->record('api.auth_check', 'accepted' === $result ? 'success' : 'failure', $user, ['result' => $result]);
-                return [200, ['user' => $user, 'result' => $result]];
+                $audit->record('api.auth_check', 'accepted' === $result ? 'success' : 'failure', $user ?? $typed, ['result' => $result]);
+                return [200, ['user' => $user ?? $typed, 'result' => $result] + ('accepted' === $result ? ['groups' => $groups] : [])];
+
+            case 'POST v1/auth/login':
+                // Directory password AND code, for web sign-in pages (the login gateway). The code is
+                // checked first: without a right code nobody learns whether a password is right.
+                $need('auth.login');
+                $typed = mb_substr(trim((string) ($body['user'] ?? '')), 0, 128);
+                $password = mb_substr((string) ($body['password'] ?? ''), 0, 512);
+                $code = mb_substr(trim((string) ($body['code'] ?? '')), 0, 256);
+                if ('' === $typed || '' === $password || '' === $code) {
+                    throw new ApiError('invalid', 422, '"user", "password" and "code" are required.');
+                }
+                $user = self::resolveUser($users, $typed);
+                $result = 'unknown';
+                $reason = '';
+                $groups = [];
+                if (null !== $user) {
+                    [$result, $reason] = self::passwordAndCode($user, $password, $code);
+                    if ('accepted' === $result) {
+                        $engine = MultiotpService::get();
+                        $engine->SetUser($user);
+                        $groups = self::groupsOf($engine);
+                    }
+                }
+                $audit->record('api.auth_login', 'accepted' === $result ? 'success' : 'failure', $user ?? $typed, array_filter(['result' => $result, 'reason' => $reason]));
+                return [200, ['user' => $user ?? $typed, 'result' => $result] + ('accepted' === $result ? ['groups' => $groups] : [])];
+
+            case 'GET v1/gateway/config':
+                $need('gateway.read');
+                return [200, (new Websites())->gatewayConfig()];
 
             case 'GET v1/endpoints':
                 $need('endpoints.read');
@@ -244,6 +273,75 @@ final class Api
             'token' => '' !== $u['token_serial'] ? 'hardware ' . $u['token_serial'] : 'software ' . $u['algorithm'],
             'login_format' => $u['login_format'], 'last_login' => $u['last_login'], 'synchronized' => $u['synchronized'],
             'route' => (new VipMigration())->stateOf($u['user'])['state'] ?? null];
+    }
+
+    /**
+     * The SohobOTP user for a name as people type it at a web sign-in: "alice", "DOMAIN\alice" or
+     * "alice@example.com" (the domain part is dropped only when the full form is not a user itself).
+     */
+    public static function resolveUser(Users $users, string $typed): ?string
+    {
+        if ($users->exists($typed)) {
+            return $typed;
+        }
+        $short = match (true) {
+            1 === preg_match('/^[^\\\\]+\\\\([^\\\\]+)$/', $typed, $m) => $m[1],
+            1 === preg_match('/^([^@]+)@[^@]+$/', $typed, $m) => $m[1],
+            default => '',
+        };
+        return '' !== $short && $users->exists($short) ? $short : null;
+    }
+
+    private static function codeResult(int $rc): string
+    {
+        return match (true) {
+            0 === $rc                     => 'accepted',
+            in_array($rc, [24, 25], true) => 'locked',   // locked or delayed after failures
+            38 === $rc                    => 'disabled',
+            default                       => 'rejected',
+        };
+    }
+
+    /** @return list<string> the user's SohobOTP groups (from the directory sync: comma separated) */
+    private static function groupsOf(\Multiotp $engine): array
+    {
+        return array_values(array_filter(array_map('trim', explode(',', (string) $engine->GetUserGroup())), 'strlen'));
+    }
+
+    /**
+     * @return array{0: string, 1: string} result and, when refused, why (for the audit trail only)
+     */
+    private static function passwordAndCode(string $user, string $password, string $code): array
+    {
+        $engine = MultiotpService::get();
+        $engine->SetUser($user);
+        $dn = (string) $engine->GetUserSynchronizedDn();
+        if ('' === $dn) {
+            return ['rejected', 'not a directory user'];
+        }
+        $engine->SetLdapTlsOptions();
+        if ($engine->IsUserPrefixPin() && $engine->IsIgnoreNoPrefixCredentialProvider()) {
+            // this server asks for the PIN even at the Windows sign-in: only "directory" users can sign in here
+            if (!$engine->IsUserRequestLdapPasswordEnabled()) {
+                return ['rejected', 'the user signs in with a SohobOTP PIN, not the directory password'];
+            }
+            return [self::codeResult((int) $engine->CheckToken($password . $code)), ''];
+        }
+        // the code as at the Windows sign-in (Credential Provider mode: no PIN or password in front of
+        // it, whatever the user's RADIUS login format); the directory password is checked next
+        $engine->SetCredentialProviderMode(true);
+        try {
+            $result = self::codeResult((int) $engine->CheckToken($code));
+        } finally {
+            $engine->SetCredentialProviderMode(false);
+        }
+        if ('accepted' !== $result) {
+            return [$result, ''];
+        }
+        if (!$engine->CheckUserLdapPassword($dn, $password)) {
+            return ['rejected', $engine->IsLdapServerReachable() ? 'wrong directory password' : 'directory server not reachable'];
+        }
+        return ['accepted', ''];
     }
 
     /** API keys never change a user that is an administrator's portal second factor. */

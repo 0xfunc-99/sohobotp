@@ -37,6 +37,7 @@ final class View
             ['route' => 'users', 'label' => 'Users', 'permission' => ['users.view']],
             ['route' => 'directory', 'label' => 'Active Directory', 'permission' => ['settings.view', 'sync.view', 'directory.manage']],
             ['route' => 'radius', 'label' => 'VPNs and devices', 'permission' => ['radius.view']],
+            ['route' => 'websites', 'label' => 'Websites', 'permission' => ['websites.view']],
             ['route' => 'endpoints', 'label' => 'Computers', 'permission' => ['endpoints.view']],
             ['route' => 'agent-download', 'label' => 'Add a computer', 'permission' => ['endpoints.manage']],
             ['route' => 'tokens', 'label' => 'Key fobs', 'permission' => ['tokens.view']],

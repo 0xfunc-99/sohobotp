@@ -106,7 +106,7 @@ for ($i = 0; $i < 10; $i++) {
     login($other, 'bob', '00000' . $i);
 }
 $r = login($other, 'bob', '123456');
-check('ten wrong codes from one address: that address waits', str_contains($r['body'], 'Too many wrong codes from your address') && '' === (cookies($r)['sohobotp_other'] ?? ''));
+check('ten wrong codes from one address: that address waits', str_contains($r['body'], 'Too many failed sign-ins from your address') && '' === (cookies($r)['sohobotp_other'] ?? ''));
 
 echo "\n" . ($total - $failed) . "/$total checks passed\n";
 exit($failed > 0 ? 1 : 0);

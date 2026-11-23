@@ -176,6 +176,24 @@ State on 2026-11-09 after the P1 round: about 600 automated checks (160 unit, 32
 | Group Policy kit on a real domain (startup script from NETLOGON) | computers enrol at start | **manual** (needs Active Directory) |
 | Sign-in screen still asks for the code after an agent self-update / with tamper protection on | yes | **manual** (Windows) |
 
+## 8c. Websites and the login gateway
+
+Suites: `gateway` = `gateway/tests/run.sh` (fake portal; `checks.php` per-port sites,
+`checks-sso.php` portal list, host names, single sign-on).
+
+| Case | Expected | Status |
+|---|---|---|
+| Website added, changed, removed, searched in the portal; bad address, duplicate address, nobody allowed | saved / refused with the reason; audited | auto (e2e) |
+| `GET /v1/gateway/config` | enabled websites only, users and `group:` entries; needs `gateway.read` | auto (e2e) |
+| `POST /v1/auth/login`: right password + code, wrong password, wrong code, unknown user, local (non-directory) user, `user@domain` | accepted / rejected / unknown; audit gives the reason, never the password | auto (e2e, real LDAP bind) |
+| Same against Active Directory (Samba) | as above | **gap P2** (`ad` suite) |
+| No session; forged user header; changed cookie; one website's cookie on another | sent to sign-in; refused | auto (gateway) |
+| Single sign-on: one sign-in, second website without signing in again; ticket replayed or used on another website | opens / refused | auto (gateway) |
+| User not in an allowed group | refused with a clear message, no session | auto (gateway) |
+| Unknown host name on the gateway | 404 | auto (gateway) |
+| List changed in the portal; bad list; 500 websites whose names do not resolve | live within the refresh time; previous list kept; the others keep working | auto (gateway) |
+| Real browser through HTTPS with a wildcard certificate, Grafana header sign-in | works, no form-action/CSP block | **manual** |
+
 ## 9. Web security
 
 | Case | Expected | Status |

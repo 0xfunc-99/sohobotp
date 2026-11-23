@@ -7,6 +7,9 @@ code**, using the portal's REST API. It shows, under each page, the API calls it
 ## How an application uses SohobOTP
 
 1. The application checks the user's **own password** as it always did.
+   (Or let the portal check both: `POST /v1/auth/login` with `{"user", "password", "code"}` checks
+   the code and then the user's Active Directory password, for users synchronised from AD;
+   API key permission `auth.login`.)
 2. It asks for the 6-digit code and sends it to the portal:
 
    ```sh
@@ -45,5 +48,6 @@ is not publicly trusted (`SOHOBOTP_INSECURE=1` switches the check off: a throwaw
 - **It supports RADIUS for its second factor** (many VPNs, VMware Horizon, network devices):
   add it under *VPNs and devices* instead; nothing to program.
 - **It has no login of its own, or none you can change** (Prometheus, Alertmanager, many
-  dashboards): put a login gateway in front of it that asks for the code, then lets the
-  request through (nginx `auth_request` to a small page like this one).
+  dashboards), or there are many websites: put the **login gateway** in front of them
+  (`gateway/README.md`, portal → Websites). It asks for the AD password and the code, with one
+  sign-in for all websites.
