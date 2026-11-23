@@ -164,8 +164,11 @@ func install(args []string) error {
 	}
 	if state.Exists() {
 		// already enrolled: a newer agent program replaces the installed one, nothing else changes
-		// SohobOTP Sign-in that came with this download: kept first (also when the agent is the
-		// same version), installed by the service at once when it is missing
+		// a newer program (or a new build of the same version) replaces the installed one first,
+		// so the service that installs Sign-in below is this program
+		upgradeErr := upgrade()
+		// SohobOTP Sign-in that came with this download: kept (also when nothing was upgraded),
+		// installed by the service at once when it is missing
 		kept := false
 		if carried != nil && len(carried.Packages) > 0 {
 			if exe, err := os.Executable(); err == nil {
@@ -177,12 +180,12 @@ func install(args []string) error {
 				}
 			}
 		}
-		if err := upgrade(); err != nil {
+		if upgradeErr != nil {
 			if kept {
-				fmt.Printf("The installed agent stays as it is (%v).\n", err)
+				fmt.Printf("The installed agent stays as it is (%v).\n", upgradeErr)
 				return nil
 			}
-			return fmt.Errorf("this machine is already enrolled, and %w", err)
+			return fmt.Errorf("this machine is already enrolled, and %w", upgradeErr)
 		}
 		if fromDownload {
 			fmt.Println("Delete the downloaded file: it contains an enrolment token (not used: the machine keeps its enrolment).")
