@@ -123,7 +123,7 @@
 </section>
 
 <div class="dash-grid">
-  <section class="panel dash-wide">
+  <section class="panel dash-wide dash-logins">
     <div class="panel-head">
       <div><h2>Logins</h2><p class="panel-sub">Codes checked by SohobOTP for VPNs, servers and Windows sign-in, last 14 days</p></div>
       <?php if ($can('radius.view')): ?><a class="button-small" href="<?= e(route('radius-diagnostics')) ?>">Recent logins</a><?php endif; ?>
@@ -140,7 +140,7 @@
     <?php endif; ?>
   </section>
 
-  <section class="panel">
+  <section class="panel dash-users">
     <div class="panel-head"><div><h2>Users by state</h2><p class="panel-sub"><?= null === $users ? 'Not available' : (int) $users . ' in total' ?></p></div></div>
     <?php if (null !== $users): ?>
       <?= $charts['segments']([
@@ -161,7 +161,7 @@
   </section>
 
   <?php if (null !== $activity): ?>
-    <section class="panel dash-wide">
+    <section class="panel dash-wide dash-activity">
       <div class="panel-head">
         <div><h2>Portal activity</h2><p class="panel-sub">Sign-ins and changes in this portal, last 14 days</p></div>
         <a class="button-small" href="<?= e(route('audit')) ?>">Audit trail</a>
@@ -174,7 +174,7 @@
     </section>
   <?php endif; ?>
 
-  <section class="panel">
+  <section class="panel dash-services">
     <div class="panel-head"><div><h2>Services</h2><p class="panel-sub">Connections SohobOTP relies on</p></div></div>
     <ul class="services">
       <li>
@@ -221,26 +221,26 @@
       <a class="panel-link" href="<?= e(route('directory')) ?>"><?= $directory['enabled'] ? 'Open directory settings' : 'Set up AD/LDAP' ?> <?= $icon('arrow-right', 'nav-icon') ?></a>
     <?php endif; ?>
   </section>
-</div>
 
-<?php if ([] !== $recent): ?>
-  <section class="panel">
-    <div class="panel-head">
-      <div><h2>Recent activity</h2><p class="panel-sub">Latest entries in the audit trail</p></div>
-      <a class="button-small" href="<?= e(route('audit')) ?>">Open the audit trail</a>
-    </div>
-    <ol class="feed">
-      <?php foreach ($recent as $entry): ?>
-        <?php $who = (string) $entry['actor']; ?>
-        <li class="feed-item">
-          <span class="feed-avatar" aria-hidden="true"><?= e(mb_strtoupper(mb_substr($who, 0, 1))) ?></span>
-          <span class="feed-body">
-            <span><strong><?= e($who) ?></strong> <code><?= e($entry['action']) ?></code><?php if ('' !== (string) $entry['target']): ?> <span class="muted">on</span> <?= e($entry['target']) ?><?php endif; ?></span>
-            <span class="feed-meta"><time datetime="<?= e($entry['time']) ?>" title="<?= e(str_replace(['T', 'Z'], [' ', ' UTC'], $entry['time'])) ?>"><?= e($ago($entry['time'])) ?></time><?php if ('' !== (string) $entry['ip']): ?> · <?= e($entry['ip']) ?><?php endif; ?></span>
-          </span>
-          <span class="status status-<?= e($entry['result']) ?>"><?= e($entry['result']) ?></span>
-        </li>
-      <?php endforeach; ?>
-    </ol>
-  </section>
-<?php endif; ?>
+  <?php if ([] !== $recent): ?>
+    <section class="panel dash-full">
+      <div class="panel-head">
+        <div><h2>Recent activity</h2><p class="panel-sub">Latest entries in the audit trail</p></div>
+        <a class="button-small" href="<?= e(route('audit')) ?>">Open the audit trail</a>
+      </div>
+      <ol class="feed">
+        <?php foreach ($recent as $entry): ?>
+          <?php $who = (string) $entry['actor']; ?>
+          <li class="feed-item">
+            <span class="feed-avatar" aria-hidden="true"><?= e(mb_strtoupper(mb_substr($who, 0, 1))) ?></span>
+            <span class="feed-body">
+              <span><strong><?= e($who) ?></strong> <code><?= e($entry['action']) ?></code><?php if ('' !== (string) $entry['target']): ?> <span class="muted">on</span> <?= e($entry['target']) ?><?php endif; ?></span>
+              <span class="feed-meta"><time datetime="<?= e($entry['time']) ?>" title="<?= e(str_replace(['T', 'Z'], [' ', ' UTC'], $entry['time'])) ?>"><?= e($ago($entry['time'])) ?></time><?php if ('' !== (string) $entry['ip']): ?> · <?= e($entry['ip']) ?><?php endif; ?></span>
+            </span>
+            <span class="status status-<?= e($entry['result']) ?>"><?= e($entry['result']) ?></span>
+          </li>
+        <?php endforeach; ?>
+      </ol>
+    </section>
+  <?php endif; ?>
+</div>

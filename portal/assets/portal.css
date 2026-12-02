@@ -210,7 +210,7 @@ hr { border: 0; border-top: 1px solid var(--border); margin: var(--space-5) 0; }
 .nav-button { display: none; }
 .scrim { display: none; }
 
-.content { width: 100%; max-width: 1280px; padding: var(--space-6) var(--space-6) var(--space-7); flex: 1; }
+.content { width: 100%; max-width: 2400px; padding: var(--space-6) var(--space-6) var(--space-7); flex: 1; }
 .page-header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-5); }
 .page-intro { margin: .35rem 0 0; color: var(--muted); max-width: 70ch; }
 
@@ -484,6 +484,7 @@ a.card-label { color: var(--accent); }
   background: var(--accent-soft) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2305a8e8' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 13.5l2.6-7.1A2 2 0 0 1 7.5 5h9a2 2 0 0 1 1.9 1.4l2.6 7.1V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'/%3E%3Cpath d='M3 13.5h5l1.5 2.5h5l1.5-2.5h5'/%3E%3C/svg%3E") center / 22px 22px no-repeat;
 }
 .details-cell { min-width: 16rem; max-width: 28rem; }
+@media (min-width: 1800px) { .details-cell { max-width: 48rem; } }
 .details-cell code { word-break: break-all; font-size: .75rem; background: transparent; border: 0; padding: 0; color: var(--muted); }
 .table-wrap + .hint, .table-wrap + p { margin-top: var(--space-3); }
 .table-count { margin: 0 0 var(--space-3); color: var(--muted); font-size: .85rem; }
@@ -581,7 +582,24 @@ pre:has(> code) { position: relative; }
 
 .dash-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: var(--space-5); margin-bottom: var(--space-5); align-items: start; }
 .dash-grid > .panel { margin-bottom: 0; }
+.dash-grid > .dash-full { grid-column: 1 / -1; }
 @media (max-width: 1100px) { .dash-grid { grid-template-columns: minmax(0, 1fr); } }
+/* Wide screens: both charts side by side with the user counts, the activity feed beside the services. */
+@media (min-width: 2000px) {
+  .dash-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-flow: row dense; }
+  .dash-logins { order: 1; } .dash-activity { order: 2; } .dash-users { order: 3; }
+  .dash-grid > .dash-full { order: 4; grid-column: span 2; } .dash-services { order: 5; }
+}
+
+/* Two panels side by side once the screen is wide enough (one under the other on laptops and phones).
+   .wide-2: equal halves; .wide-split: a main panel and a narrower side panel. */
+.wide-2, .wide-split { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 var(--space-5); align-items: start; }
+@media (min-width: 1500px) {
+  .wide-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .wide-2 > :only-child { grid-column: 1 / -1; }
+  .wide-split { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+}
+@media (min-width: 2200px) { .wide-split { grid-template-columns: minmax(0, 5fr) minmax(0, 2fr); } }
 .panel-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-2) var(--space-3); margin-bottom: var(--space-4); }
 .panel-head h2 { margin: 0; }
 .panel-sub { margin: .2rem 0 0; font-size: .8rem; color: var(--muted); }
@@ -680,6 +698,7 @@ pre:has(> code) { position: relative; }
 .guide-meter > span { display: block; height: 100%; width: 0; border-radius: inherit; background: var(--brand-gradient); transition: width .3s; }
 .guide-meter-1 > span { width: 25%; } .guide-meter-2 > span { width: 50%; } .guide-meter-3 > span { width: 75%; } .guide-meter-4 > span { width: 100%; }
 .guide-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+@media (min-width: 1500px) { .guide-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .guide-step { display: grid; grid-template-columns: 2rem 1fr auto; align-items: center; gap: var(--space-3); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .guide-step.is-next { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
 .guide-step.is-done { opacity: .72; }

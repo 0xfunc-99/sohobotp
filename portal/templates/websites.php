@@ -48,34 +48,36 @@
   </div>
 </section>
 
-<section class="panel">
-  <h2>One sign-in for all websites</h2>
-  <?php if (null !== $error): ?><div class="alert alert-error" role="alert"><?= e($error) ?></div><?php endif; ?>
-  <p class="hint">With a sign-in address, people type their password and code once on it, and then open every website they are allowed on
-    without signing in again until the session ends. Without one, each website asks by itself.</p>
-  <form method="post" action="<?= e(route('websites')) ?>" class="form narrow">
-    <?= csrf_field() ?>
-    <label>Sign-in address <input name="login_host" value="<?= e($settings['login_host']) ?>" maxlength="253" placeholder="login.example.com"<?= $canManage ? '' : ' disabled' ?>>
-      <small>A name in DNS that points to the gateway, like the websites. Empty: no single sign-on.</small></label>
-    <label>Session length (hours) <input name="hours" value="<?= e((string) $settings['hours']) ?>" inputmode="numeric" maxlength="2" required<?= $canManage ? '' : ' disabled' ?>>
-      <small>1-24. After it, people sign in again.</small></label>
-    <?php if ($canManage): ?><div class="actions"><button type="submit" class="button-primary">Save</button></div><?php endif; ?>
-  </form>
-</section>
+<div class="wide-2">
+  <section class="panel">
+    <h2>One sign-in for all websites</h2>
+    <?php if (null !== $error): ?><div class="alert alert-error" role="alert"><?= e($error) ?></div><?php endif; ?>
+    <p class="hint">With a sign-in address, people type their password and code once on it, and then open every website they are allowed on
+      without signing in again until the session ends. Without one, each website asks by itself.</p>
+    <form method="post" action="<?= e(route('websites')) ?>" class="form narrow">
+      <?= csrf_field() ?>
+      <label>Sign-in address <input name="login_host" value="<?= e($settings['login_host']) ?>" maxlength="253" placeholder="login.example.com"<?= $canManage ? '' : ' disabled' ?>>
+        <small>A name in DNS that points to the gateway, like the websites. Empty: no single sign-on.</small></label>
+      <label>Session length (hours) <input name="hours" value="<?= e((string) $settings['hours']) ?>" inputmode="numeric" maxlength="2" required<?= $canManage ? '' : ' disabled' ?>>
+        <small>1-24. After it, people sign in again.</small></label>
+      <?php if ($canManage): ?><div class="actions"><button type="submit" class="button-primary">Save</button></div><?php endif; ?>
+    </form>
+  </section>
 
-<section class="panel">
-  <h2>How it works</h2>
-  <ol>
-    <li>Each website gets an address that points to the <strong>login gateway</strong> in DNS (for example a wildcard <code>*.apps.example.com</code>).
-      The real website must be reachable only from the gateway (firewall).</li>
-    <li>Someone opens the address. The gateway asks for their <strong>user name, directory password and SohobOTP code</strong> — the same code as at the
-      Windows sign-in — and checks them with this portal.</li>
-    <li>With a right password and code, and a user allowed on the website, the request goes through to the real website.</li>
-  </ol>
-  <p>Start the gateway with an API key that has <code>auth.login</code> and <code>gateway.read</code>; it downloads this list every minute:</p>
-  <pre><code>docker run -d --name sohobotp-gateway -p 443:443 -p 80:80 \
+  <section class="panel">
+    <h2>How it works</h2>
+    <ol>
+      <li>Each website gets an address that points to the <strong>login gateway</strong> in DNS (for example a wildcard <code>*.apps.example.com</code>).
+        The real website must be reachable only from the gateway (firewall).</li>
+      <li>Someone opens the address. The gateway asks for their <strong>user name, directory password and SohobOTP code</strong> — the same code as at the
+        Windows sign-in — and checks them with this portal.</li>
+      <li>With a right password and code, and a user allowed on the website, the request goes through to the real website.</li>
+    </ol>
+    <p>Start the gateway with an API key that has <code>auth.login</code> and <code>gateway.read</code>; it downloads this list every minute:</p>
+    <pre><code>docker run -d --name sohobotp-gateway -p 443:443 -p 80:80 \
   -e SOHOBOTP_PORTAL=https://<?= e((string) ($_SERVER['HTTP_HOST'] ?? 'portal')) ?> -e SOHOBOTP_GATEWAY_SOURCE=portal \
   -e SOHOBOTP_API_KEY_FILE=/run/secrets/key -v /path/to/key:/run/secrets/key:ro \
   -e SOHOBOTP_TLS_CERT=/certs/wildcard.pem -e SOHOBOTP_TLS_KEY=/certs/wildcard.key -v /path/to/certs:/certs:ro \
   -v sohobotp-gateway-data:/data sohobotp-gateway</code></pre>
-</section>
+  </section>
+</div>

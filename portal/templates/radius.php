@@ -20,62 +20,64 @@
   <a class="button toolbar-end" href="<?= e(route('radius-diagnostics')) ?>">Diagnostics</a>
 </div>
 
-<section class="panel">
-  <div class="toolbar">
-    <h2>Server groups</h2>
-    <?php if ($canManage): ?><a class="button-primary" href="<?= e(route('radius-group')) ?>">+ New group</a><?php endif; ?>
-  </div>
-  <p class="hint">A group sets the login policy for every server in it (for example VPN, firewalls, Wi-Fi).</p>
-  <div class="table-wrap">
-    <table class="table">
-      <thead><tr><th>Group</th><th>Servers</th><th>Policy</th><?php if ($canManage): ?><th></th><?php endif; ?></tr></thead>
-      <tbody>
-        <?php foreach ($groups as $g): $p = $g['policy']; ?>
-          <tr>
-            <td><strong><?= e($g['name']) ?></strong><?php if ('' !== $g['description']): ?><br><span class="muted"><?= e($g['description']) ?></span><?php endif; ?></td>
-            <td><?= (int) $g['clients'] ?></td>
-            <td>
-              <?= $p['challenge_response'] ? 'Challenge-response' . ($p['sms_challenge'] ? ' (SMS)' : '') : 'Code in the password field' ?>
-              <?= $p['cache_result'] ? ' · result cached ' . (int) $p['cache_timeout'] . ' s' : '' ?>
-              <?= $p['force_no_prefix_pin'] ? ' · no PIN prefix' : '' ?>
-              <?= $p['dont_send_groups'] ? ' · no group attribute' : '' ?>
-              <?= !empty($p['vip_forward']) ? ' · <strong>forwards users not on SohobOTP to Symantec VIP</strong>' : '' ?>
-              <?= '' !== (string) ($p['allowed_groups'] ?? '') ? ' · only user groups: <strong>' . e($p['allowed_groups']) . '</strong>' : '' ?>
-            </td>
-            <?php if ($canManage): ?>
-              <td class="row-actions">
-                <a class="button-small" href="<?= e(route('radius-group', ['id' => $g['id']])) ?>">Edit</a>
-                <a class="button-small" href="<?= e(route('radius-client', ['group' => $g['id']])) ?>">Add server</a>
-                <?php if (0 === (int) $g['clients']): ?>
-                  <form method="post" action="<?= e(route('radius-group-delete')) ?>" class="inline" data-confirm="Delete group <?= e($g['name']) ?>?">
-                    <?= csrf_field() ?><input type="hidden" name="id" value="<?= e($g['id']) ?>"><button type="submit" class="button-small button-danger">Delete</button>
-                  </form>
-                <?php endif; ?>
+<div class="wide-split">
+  <section class="panel">
+    <div class="toolbar">
+      <h2>Server groups</h2>
+      <?php if ($canManage): ?><a class="button-primary" href="<?= e(route('radius-group')) ?>">+ New group</a><?php endif; ?>
+    </div>
+    <p class="hint">A group sets the login policy for every server in it (for example VPN, firewalls, Wi-Fi).</p>
+    <div class="table-wrap">
+      <table class="table">
+        <thead><tr><th>Group</th><th>Servers</th><th>Policy</th><?php if ($canManage): ?><th></th><?php endif; ?></tr></thead>
+        <tbody>
+          <?php foreach ($groups as $g): $p = $g['policy']; ?>
+            <tr>
+              <td><strong><?= e($g['name']) ?></strong><?php if ('' !== $g['description']): ?><br><span class="muted"><?= e($g['description']) ?></span><?php endif; ?></td>
+              <td><?= (int) $g['clients'] ?></td>
+              <td>
+                <?= $p['challenge_response'] ? 'Challenge-response' . ($p['sms_challenge'] ? ' (SMS)' : '') : 'Code in the password field' ?>
+                <?= $p['cache_result'] ? ' · result cached ' . (int) $p['cache_timeout'] . ' s' : '' ?>
+                <?= $p['force_no_prefix_pin'] ? ' · no PIN prefix' : '' ?>
+                <?= $p['dont_send_groups'] ? ' · no group attribute' : '' ?>
+                <?= !empty($p['vip_forward']) ? ' · <strong>forwards users not on SohobOTP to Symantec VIP</strong>' : '' ?>
+                <?= '' !== (string) ($p['allowed_groups'] ?? '') ? ' · only user groups: <strong>' . e($p['allowed_groups']) . '</strong>' : '' ?>
               </td>
-            <?php endif; ?>
-          </tr>
-        <?php endforeach; ?>
-        <?php if ([] === $groups): ?><tr><td colspan="4" class="empty">No server groups yet. Create a group first: it sets the login policy for the servers you add to it.</td></tr><?php endif; ?>
-      </tbody>
-    </table>
-  </div>
-</section>
+              <?php if ($canManage): ?>
+                <td class="row-actions">
+                  <a class="button-small" href="<?= e(route('radius-group', ['id' => $g['id']])) ?>">Edit</a>
+                  <a class="button-small" href="<?= e(route('radius-client', ['group' => $g['id']])) ?>">Add server</a>
+                  <?php if (0 === (int) $g['clients']): ?>
+                    <form method="post" action="<?= e(route('radius-group-delete')) ?>" class="inline" data-confirm="Delete group <?= e($g['name']) ?>?">
+                      <?= csrf_field() ?><input type="hidden" name="id" value="<?= e($g['id']) ?>"><button type="submit" class="button-small button-danger">Delete</button>
+                    </form>
+                  <?php endif; ?>
+                </td>
+              <?php endif; ?>
+            </tr>
+          <?php endforeach; ?>
+          <?php if ([] === $groups): ?><tr><td colspan="4" class="empty">No server groups yet. Create a group first: it sets the login policy for the servers you add to it.</td></tr><?php endif; ?>
+        </tbody>
+      </table>
+    </div>
+  </section>
 
-<section class="panel">
-  <div class="toolbar">
-    <h2>Symantec VIP migration</h2>
-    <?php if ($canManage): ?><a class="button" href="<?= e(route('radius-vip')) ?>">Settings</a><?php endif; ?>
-  </div>
-  <p>
-    <?php if ([] === $vip['servers']): ?>Not configured. Use it to keep Symantec VIP working for users who are not on SohobOTP yet, behind the same RADIUS server.
-    <?php else: ?>
-      Symantec VIP Enterprise Gateway: <?= e(implode(', ', array_map(static fn (array $s): string => $s['address'] . ':' . $s['port'], $vip['servers']))) ?>
-      — <?= $vipActive ? '<span class="status status-success">active</span>' : '<span class="status status-failure">not applied yet</span>' ?>
-      · forwarding in: <?= [] === $vipGroups ? 'no server group yet' : e(implode(', ', $vipGroups)) ?>
-      · users on SohobOTP: <?= (int) $vipCounts['sohobotp'] ?>
-    <?php endif; ?>
-  </p>
-</section>
+  <section class="panel">
+    <div class="toolbar">
+      <h2>Symantec VIP migration</h2>
+      <?php if ($canManage): ?><a class="button" href="<?= e(route('radius-vip')) ?>">Settings</a><?php endif; ?>
+    </div>
+    <p>
+      <?php if ([] === $vip['servers']): ?>Not configured. Use it to keep Symantec VIP working for users who are not on SohobOTP yet, behind the same RADIUS server.
+      <?php else: ?>
+        Symantec VIP Enterprise Gateway: <?= e(implode(', ', array_map(static fn (array $s): string => $s['address'] . ':' . $s['port'], $vip['servers']))) ?>
+        — <?= $vipActive ? '<span class="status status-success">active</span>' : '<span class="status status-failure">not applied yet</span>' ?>
+        · forwarding in: <?= [] === $vipGroups ? 'no server group yet' : e(implode(', ', $vipGroups)) ?>
+        · users on SohobOTP: <?= (int) $vipCounts['sohobotp'] ?>
+      <?php endif; ?>
+    </p>
+  </section>
+</div>
 
 <section class="panel">
   <div class="toolbar">

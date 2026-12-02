@@ -26,30 +26,32 @@
 </section>
 
 <?php if ('none' === $role): ?>
-<section class="panel">
-  <h2>Make this appliance the primary</h2>
-  <?php if ('mysql' !== $db['backend'] || !$db['local']): ?>
-    <p>First move the data to MariaDB on this appliance (<a href="<?= e(route('database')) ?>">Database</a>).</p>
-  <?php else: ?>
-    <form method="post" action="<?= e(route('ha')) ?>" class="form narrow">
-      <?= csrf_field() ?><input type="hidden" name="op" value="pair">
-      <label>This appliance's IP address (as the secondary reaches it) <input name="primary_ip" maxlength="15" required></label>
-      <label>The secondary's IP address <input name="secondary_ip" maxlength="15" required></label>
-      <label>This portal's address for the secondary <input name="portal_url" value="https://<?= e($host) ?>" maxlength="255" required></label>
-      <p class="hint">Opens MariaDB (port 3306) to the secondary's address only, with TLS. Allow TCP 3306 and 443 between the two appliances.</p>
-      <div class="actions"><button type="submit" class="button-primary">Create the pairing code</button></div>
+<div class="wide-2">
+  <section class="panel">
+    <h2>Make this appliance the primary</h2>
+    <?php if ('mysql' !== $db['backend'] || !$db['local']): ?>
+      <p>First move the data to MariaDB on this appliance (<a href="<?= e(route('database')) ?>">Database</a>).</p>
+    <?php else: ?>
+      <form method="post" action="<?= e(route('ha')) ?>" class="form narrow">
+        <?= csrf_field() ?><input type="hidden" name="op" value="pair">
+        <label>This appliance's IP address (as the secondary reaches it) <input name="primary_ip" maxlength="15" required></label>
+        <label>The secondary's IP address <input name="secondary_ip" maxlength="15" required></label>
+        <label>This portal's address for the secondary <input name="portal_url" value="https://<?= e($host) ?>" maxlength="255" required></label>
+        <p class="hint">Opens MariaDB (port 3306) to the secondary's address only, with TLS. Allow TCP 3306 and 443 between the two appliances.</p>
+        <div class="actions"><button type="submit" class="button-primary">Create the pairing code</button></div>
+      </form>
+    <?php endif; ?>
+  </section>
+  <section class="panel">
+    <h2>Join as secondary</h2>
+    <p>On a <strong>fresh</strong> appliance (its users and RADIUS data are replaced by the primary's): paste the pairing code from the primary.</p>
+    <form method="post" action="<?= e(route('ha')) ?>" class="form" data-confirm="Join the primary? This appliance's users and RADIUS configuration are replaced by the primary's.">
+      <?= csrf_field() ?><input type="hidden" name="op" value="join">
+      <label>Pairing code <textarea name="code" rows="4" required autocomplete="off"></textarea></label>
+      <div class="actions"><button type="submit" class="button-primary">Join</button></div>
     </form>
-  <?php endif; ?>
-</section>
-<section class="panel">
-  <h2>Join as secondary</h2>
-  <p>On a <strong>fresh</strong> appliance (its users and RADIUS data are replaced by the primary's): paste the pairing code from the primary.</p>
-  <form method="post" action="<?= e(route('ha')) ?>" class="form" data-confirm="Join the primary? This appliance's users and RADIUS configuration are replaced by the primary's.">
-    <?= csrf_field() ?><input type="hidden" name="op" value="join">
-    <label>Pairing code <textarea name="code" rows="4" required autocomplete="off"></textarea></label>
-    <div class="actions"><button type="submit" class="button-primary">Join</button></div>
-  </form>
-</section>
+  </section>
+</div>
 <?php endif; ?>
 
 <?php if ('secondary' === $role): ?>

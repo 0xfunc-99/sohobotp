@@ -45,57 +45,59 @@
   <?php if (null !== $counts['seeded_at']): ?><span class="muted">Last done <?= e(format_time($counts['seeded_at'])) ?></span><?php endif; ?>
 </section>
 
-<section class="panel">
-  <h2>Symantec VIP Enterprise Gateway</h2>
-  <?php if (null !== $error): ?><div class="alert alert-error" role="alert"><?= e($error) ?></div><?php endif; ?>
-  <form method="post" action="<?= e(route('radius-vip')) ?>" class="form narrow" autocomplete="off">
-    <?= csrf_field() ?><input type="hidden" name="op" value="save">
-    <?php foreach ([1, 2] as $n): $s = $servers[$n - 1] ?? null; ?>
-      <fieldset>
-        <legend><?= 1 === $n ? 'Server 1' : 'Server 2 (fail-over, optional)' ?></legend>
-        <label>IPv4 address <input name="address_<?= $n ?>" value="<?= e($value('address', $n)) ?>" maxlength="15" inputmode="decimal" placeholder="10.0.0.20"></label>
-        <label>RADIUS port <input name="port_<?= $n ?>" value="<?= e($value('port', $n)) ?>" maxlength="5" inputmode="numeric"></label>
-        <label>Shared secret
-          <input type="password" name="secret_<?= $n ?>" maxlength="128" autocomplete="new-password"
-                 placeholder="<?= null === $s ? 'as configured on the gateway' : 'saved ' . e(format_time($s['secret_set_at'])) . ' — leave empty to keep' ?>">
-        </label>
-      </fieldset>
-    <?php endforeach; ?>
-    <label>Answer timeout (seconds)
-      <input name="response_window" value="<?= e((string) ($form['response_window'] ?? $vip['response_window'])) ?>" maxlength="2" inputmode="numeric">
-    </label>
-    <label>Message-Authenticator in the gateway's answers (protects against forged answers, BlastRADIUS)
-      <select name="message_authenticator">
-        <?php foreach (Portal\Radius::VIP_MESSAGE_AUTHENTICATOR as $key => $label): ?>
-          <option value="<?= e($key) ?>"<?= $vip['message_authenticator'] === $key ? ' selected' : '' ?>><?= e($label) ?></option>
-        <?php endforeach; ?>
-      </select>
-    </label>
-    <p class="hint">Leave server 1 empty to stop forwarding (users not on SohobOTP are then refused on groups with forwarding on).</p>
-    <div class="actions"><button type="submit" class="button-primary">Save</button></div>
-  </form>
-</section>
+<div class="wide-2">
+  <section class="panel">
+    <h2>Symantec VIP Enterprise Gateway</h2>
+    <?php if (null !== $error): ?><div class="alert alert-error" role="alert"><?= e($error) ?></div><?php endif; ?>
+    <form method="post" action="<?= e(route('radius-vip')) ?>" class="form narrow" autocomplete="off">
+      <?= csrf_field() ?><input type="hidden" name="op" value="save">
+      <?php foreach ([1, 2] as $n): $s = $servers[$n - 1] ?? null; ?>
+        <fieldset>
+          <legend><?= 1 === $n ? 'Server 1' : 'Server 2 (fail-over, optional)' ?></legend>
+          <label>IPv4 address <input name="address_<?= $n ?>" value="<?= e($value('address', $n)) ?>" maxlength="15" inputmode="decimal" placeholder="10.0.0.20"></label>
+          <label>RADIUS port <input name="port_<?= $n ?>" value="<?= e($value('port', $n)) ?>" maxlength="5" inputmode="numeric"></label>
+          <label>Shared secret
+            <input type="password" name="secret_<?= $n ?>" maxlength="128" autocomplete="new-password"
+                   placeholder="<?= null === $s ? 'as configured on the gateway' : 'saved ' . e(format_time($s['secret_set_at'])) . ' — leave empty to keep' ?>">
+          </label>
+        </fieldset>
+      <?php endforeach; ?>
+      <label>Answer timeout (seconds)
+        <input name="response_window" value="<?= e((string) ($form['response_window'] ?? $vip['response_window'])) ?>" maxlength="2" inputmode="numeric">
+      </label>
+      <label>Message-Authenticator in the gateway's answers (protects against forged answers, BlastRADIUS)
+        <select name="message_authenticator">
+          <?php foreach (Portal\Radius::VIP_MESSAGE_AUTHENTICATOR as $key => $label): ?>
+            <option value="<?= e($key) ?>"<?= $vip['message_authenticator'] === $key ? ' selected' : '' ?>><?= e($label) ?></option>
+          <?php endforeach; ?>
+        </select>
+      </label>
+      <p class="hint">Leave server 1 empty to stop forwarding (users not on SohobOTP are then refused on groups with forwarding on).</p>
+      <div class="actions"><button type="submit" class="button-primary">Save</button></div>
+    </form>
+  </section>
 
-<?php if ([] !== $servers): ?>
-<section class="panel">
-  <h2>Test the Symantec VIP server</h2>
-  <p class="hint">Sends a login from this SohobOTP server straight to the gateway (not through FreeRADIUS): it checks the address, the shared secret and a Symantec user.</p>
-  <?php if (null !== $test): ?>
-    <div class="alert alert-<?= 'accepted' === $test['result'] ? 'success' : ('challenge' === $test['result'] ? 'info' : 'error') ?>" role="status">
-      Server <?= (int) $test['server'] ?>, <?= e($test['user']) ?>: <strong><?= e($test['result']) ?></strong>
-      <?= '' !== $test['reply_message'] ? '— ' . e($test['reply_message']) : '' ?>
-      <?= null !== $test['error'] ? '— ' . e($test['error']) : '' ?>
-      <?php if ('challenge' === $test['result']): ?>(the gateway asks for a second step: the address and secret are right)<?php endif; ?>
-    </div>
+  <?php if ([] !== $servers): ?>
+  <section class="panel">
+    <h2>Test the Symantec VIP server</h2>
+    <p class="hint">Sends a login from this SohobOTP server straight to the gateway (not through FreeRADIUS): it checks the address, the shared secret and a Symantec user.</p>
+    <?php if (null !== $test): ?>
+      <div class="alert alert-<?= 'accepted' === $test['result'] ? 'success' : ('challenge' === $test['result'] ? 'info' : 'error') ?>" role="status">
+        Server <?= (int) $test['server'] ?>, <?= e($test['user']) ?>: <strong><?= e($test['result']) ?></strong>
+        <?= '' !== $test['reply_message'] ? '— ' . e($test['reply_message']) : '' ?>
+        <?= null !== $test['error'] ? '— ' . e($test['error']) : '' ?>
+        <?php if ('challenge' === $test['result']): ?>(the gateway asks for a second step: the address and secret are right)<?php endif; ?>
+      </div>
+    <?php endif; ?>
+    <form method="post" action="<?= e(route('radius-vip')) ?>" class="form narrow" autocomplete="off">
+      <?= csrf_field() ?><input type="hidden" name="op" value="test">
+      <label>Server
+        <select name="server"><?php foreach ($servers as $i => $s): ?><option value="<?= $i + 1 ?>"><?= $i + 1 ?> — <?= e($s['address'] . ':' . $s['port']) ?></option><?php endforeach; ?></select>
+      </label>
+      <label>Symantec VIP user <input name="user" maxlength="128" required></label>
+      <label>Password / security code (as the VPN would send it) <input type="password" name="password" maxlength="256" autocomplete="off"></label>
+      <div class="actions"><button type="submit" class="button">Send test login</button></div>
+    </form>
+  </section>
   <?php endif; ?>
-  <form method="post" action="<?= e(route('radius-vip')) ?>" class="form narrow" autocomplete="off">
-    <?= csrf_field() ?><input type="hidden" name="op" value="test">
-    <label>Server
-      <select name="server"><?php foreach ($servers as $i => $s): ?><option value="<?= $i + 1 ?>"><?= $i + 1 ?> — <?= e($s['address'] . ':' . $s['port']) ?></option><?php endforeach; ?></select>
-    </label>
-    <label>Symantec VIP user <input name="user" maxlength="128" required></label>
-    <label>Password / security code (as the VPN would send it) <input type="password" name="password" maxlength="256" autocomplete="off"></label>
-    <div class="actions"><button type="submit" class="button">Send test login</button></div>
-  </form>
-</section>
-<?php endif; ?>
+</div>
