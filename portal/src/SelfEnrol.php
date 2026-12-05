@@ -125,6 +125,25 @@ final class SelfEnrol
         return null !== $record && (int) $record['at'] >= $reset ? $record : null;
     }
 
+    /** @return array<string, true> lower-case names of the users with a set-up recorded here (not reset since) */
+    public function doneUsers(): array
+    {
+        $data = $this->store->read();
+        $out = [];
+        foreach ($data['users'] ?? [] as $user => $r) {
+            if ((int) $r['at'] >= (int) ($data['resets'][$user] ?? 0)) {
+                $out[(string) $user] = true;
+            }
+        }
+        return $out;
+    }
+
+    /** @return array<string, int> lower-case name => when an administrator allowed a new set-up */
+    public function resets(): array
+    {
+        return array_map('intval', $this->store->read()['resets'] ?? []);
+    }
+
     public function resetAt(string $user): ?int
     {
         $at = $this->store->read()['resets'][self::key($user)] ?? null;

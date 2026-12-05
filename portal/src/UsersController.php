@@ -63,6 +63,9 @@ final class UsersController extends Controller
         ]);
     }
 
+    /** The filter chips on the users page: status => label ("" shows the enabled users). */
+    public const CHIPS = ['' => 'All', 'synced' => 'Active Directory', 'local' => 'Computer accounts', 'setup' => 'Needs setup', 'disabled' => 'Disabled'];
+
     public function index(): void
     {
         $this->requirePermission('users.view');
@@ -72,12 +75,23 @@ final class UsersController extends Controller
             $status = '';
         }
         $page = max(1, (int) ($_GET['page'] ?? 1));
-        $result = (new Users())->search($q, $status, $page, self::PER_PAGE);
+        $users = new Users();
+        // "All" leaves the disabled users out: they have their own chip
+        $result = $users->search($q, '' === $status ? 'enabled' : $status, $page, self::PER_PAGE);
+        $counts = $users->counts($q, array_map(static fn (string $s): string => '' === $s ? 'enabled' : $s, array_keys(self::CHIPS)));
+        $chips = [];
+        foreach (self::CHIPS as $value => $label) {
+            $chips[] = ['status' => $value, 'label' => $label, 'count' => $counts['' === $value ? 'enabled' : $value] ?? 0];
+        }
+        if (!isset(self::CHIPS[$status])) { // a filter from elsewhere (dashboard: locked, enabled)
+            $chips[] = ['status' => $status, 'label' => Users::STATUSES[$status], 'count' => $result['total']];
+        }
         $bulk = array_keys(array_filter(self::BULK, fn (string $p): bool => $this->can($p)));
         $this->view->render('users', [
             'title' => 'Users',
-            'users' => $result['users'],
+            'groups' => $this->groups($result['users']),
             'total' => $result['total'],
+            'chips' => $chips,
             'q'     => $q,
             'status'=> $status,
             'page'  => $page,
@@ -85,6 +99,62 @@ final class UsersController extends Controller
             'bulk'  => $bulk,
             'canCreate' => $this->can('users.manage'),
         ]);
+    }
+
+    /**
+     * The users of one page, grouped: directory users by domain, local users under each
+     * computer that reported the account (endpoint inventory), the rest as local accounts.
+     * @return list<array{kind: string, label: string, sub: string, href: ?string, users: list<array>}>
+     */
+    private function groups(array $users): array
+    {
+        $computers = [];
+        $byAccount = [];
+        if ($this->can('endpoints.view')) {
+            $endpoints = new Endpoints();
+            foreach ($endpoints->endpoints() as $endpoint) {
+                $health = $endpoints->health($endpoint);
+                $computers[$endpoint['id']] = [
+                    'kind' => 'computer',
+                    'label' => (string) ($endpoint['inventory']['hostname'] ?? '') ?: $endpoint['id'],
+                    'sub' => ucfirst((string) ($endpoint['os'] ?? '')) . ' · ' . match ($health) {
+                        'online' => 'agent online', 'offline' => 'agent offline', 'never' => 'agent never checked in', 'pending' => 'waiting for approval', default => 'disabled',
+                    },
+                    'health' => $health,
+                    'href' => route('endpoint', ['id' => $endpoint['id']]),
+                    'users' => [],
+                ];
+                foreach ((array) ($endpoint['inventory']['accounts'] ?? []) as $account) {
+                    if ('local' === ($account['kind'] ?? '')) {
+                        $byAccount[mb_strtolower((string) ($account['name'] ?? ''), 'UTF-8')][] = $endpoint['id'];
+                    }
+                }
+            }
+        }
+        $domains = [];
+        $other = [];
+        foreach ($users as $u) {
+            if ((int) $u['synchronized']) {
+                preg_match_all('/(?:^|,)\s*DC=([^,]+)/i', (string) ($u['synced_dn'] ?? ''), $m);
+                $domain = [] !== $m[1] ? strtolower(implode('.', $m[1])) : ((string) ($u['synced_server'] ?? '') ?: 'Directory');
+                $domains[$domain] ??= ['kind' => 'domain', 'label' => $domain, 'sub' => 'Directory · synced users', 'health' => '', 'href' => null, 'users' => []];
+                $domains[$domain]['users'][] = $u;
+                continue;
+            }
+            $ids = $byAccount[mb_strtolower($u['user'], 'UTF-8')] ?? [];
+            foreach ($ids as $id) {
+                $computers[$id]['users'][] = $u;
+            }
+            if ([] === $ids) {
+                $other[] = $u;
+            }
+        }
+        ksort($domains);
+        $groups = [...array_values($domains), ...array_values(array_filter($computers, static fn (array $c): bool => [] !== $c['users']))];
+        if ([] !== $other) {
+            $groups[] = ['kind' => 'local', 'label' => 'Local accounts', 'sub' => 'Created in SohobOTP, not reported by a computer', 'health' => '', 'href' => null, 'users' => $other];
+        }
+        return $groups;
     }
 
     public function create(): void
@@ -249,7 +319,7 @@ final class UsersController extends Controller
             $this->redirect('users');
         }
         $this->requirePermission(self::BULK[$op]);
-        $names = array_slice(array_filter(array_map('strval', (array) ($_POST['users'] ?? [])), 'strlen'), 0, 500);
+        $names = array_slice(array_values(array_unique(array_filter(array_map('strval', (array) ($_POST['users'] ?? [])), 'strlen'))), 0, 500);
         if ([] === $names) {
             Session::flash('error', 'No users selected.');
             $this->redirect('users');

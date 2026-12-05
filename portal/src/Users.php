@@ -13,7 +13,7 @@ defined('PORTAL_ROOT') || exit;
  */
 final class Users
 {
-    public const STATUSES = ['' => 'All', 'enabled' => 'Enabled', 'disabled' => 'Disabled', 'locked' => 'Locked', 'synced' => 'From directory', 'local' => 'Local only'];
+    public const STATUSES = ['' => 'All', 'enabled' => 'Enabled', 'disabled' => 'Disabled', 'locked' => 'Locked', 'synced' => 'From directory', 'local' => 'Local only', 'setup' => 'Needs setup'];
     public const LOGIN_FORMATS = [
         'code'      => 'Code only',
         'pin'       => 'PIN + code',
@@ -36,41 +36,110 @@ final class Users
             : 'Usernames are 1-128 characters: letters, digits, dot, dash, underscore and @.';
     }
 
-    /** @return array{total: int, users: list<array>} */
+    /**
+     * One page of users. Each row also has last_login (?int) and ready (an authenticator or key
+     * fob is set up: a hardware token, a set-up recorded here, or a sign-in since the last reset).
+     * "setup" lists the users who are not ready yet.
+     * @return array{total: int, users: list<array>}
+     */
     public function search(string $query, string $status, int $page, int $perPage): array
     {
-        if ('mysql' === $this->engine->GetBackendType() && $this->engine->GetBackendTypeValidated() && class_exists(\mysqli::class)) {
+        if ($this->useSql()) {
             $found = $this->searchSql($query, $status, $page, $perPage);
             if (null !== $found) {
                 return $found;
             }
         }
-        $all = $this->engine->ApiGetUsersArray(['page' => 1, 'itemsPerPage' => 1000000])['users'] ?? [];
-        $query = mb_strtolower(trim($query));
-        $matches = array_values(array_filter($all, static function (array $u) use ($query, $status): bool {
-            if ('' !== $query) {
-                $haystack = mb_strtolower(implode(' ', [$u['user'], $u['display_name'] ?? '', $u['description'] ?? '', $u['email'] ?? '', $u['group'] ?? '', $u['token'] ?? '']));
-                if (!str_contains($haystack, $query)) {
-                    return false;
-                }
-            }
-            return match ($status) {
-                'enabled'  => (bool) $u['enabled'],
-                'disabled' => !$u['enabled'],
-                'locked'   => (bool) $u['locked'],
-                'synced'   => (bool) (int) $u['synchronized'],
-                'local'    => !(int) $u['synchronized'],
-                default    => true,
-            };
-        }));
-        return ['total' => count($matches), 'users' => array_slice($matches, ($page - 1) * $perPage, $perPage)];
+        $matches = $this->filtered($query, $status);
+        return ['total' => count($matches), 'users' => $this->withSignIn(array_slice($matches, ($page - 1) * $perPage, $perPage))];
     }
 
     /**
-     * The same search in SQL (MariaDB / MySQL backend): one page and a count, so 100,000 users
-     * are not read into PHP. null: no connection (the caller falls back to the engine).
+     * How many users each filter shows, for the same search text.
+     * @param list<string> $statuses keys of STATUSES
+     * @return array<string, int>
      */
-    private function searchSql(string $query, string $status, int $page, int $perPage): ?array
+    public function counts(string $query, array $statuses): array
+    {
+        if ($this->useSql()) {
+            $counts = $this->countsSql($query, $statuses);
+            if (null !== $counts) {
+                return $counts;
+            }
+        }
+        $all = $this->withSignIn($this->filtered($query, ''));
+        $out = [];
+        foreach ($statuses as $status) {
+            $out[$status] = count(array_filter($all, fn (array $u): bool => $this->matchesStatus($u, $status)));
+        }
+        return $out;
+    }
+
+    private function useSql(): bool
+    {
+        return 'mysql' === $this->engine->GetBackendType() && $this->engine->GetBackendTypeValidated() && class_exists(\mysqli::class);
+    }
+
+    /** Files backend: every user matching the text (and status), rows normalised like searchSql(). */
+    private function filtered(string $query, string $status): array
+    {
+        $all = $this->engine->ApiGetUsersArray(['page' => 1, 'itemsPerPage' => 1000000])['users'] ?? [];
+        $query = mb_strtolower(trim($query));
+        $rows = [];
+        foreach ($all as $u) {
+            if ('' !== $query) {
+                $haystack = mb_strtolower(implode(' ', [$u['user'], $u['display_name'] ?? '', $u['description'] ?? '', $u['email'] ?? '', $u['group'] ?? '', $u['token'] ?? '']));
+                if (!str_contains($haystack, $query)) {
+                    continue;
+                }
+            }
+            $rows[] = ['user' => (string) $u['user'], 'display_name' => (string) ($u['display_name'] ?? ''), 'description' => (string) ($u['description'] ?? ''),
+                'email' => (string) ($u['email'] ?? ''), 'group' => (string) ($u['group'] ?? ''), 'token' => (string) ($u['token'] ?? ''),
+                'enabled' => (bool) $u['enabled'], 'locked' => (bool) $u['locked'], 'synchronized' => (int) $u['synchronized'],
+                'synced_dn' => (string) ($u['synchronized_dn'] ?? ''), 'synced_server' => (string) ($u['synchronized_server'] ?? '')];
+        }
+        if ('' === $status) {
+            return $rows;
+        }
+        if ('setup' === $status) {
+            $rows = $this->withSignIn($rows);
+        }
+        return array_values(array_filter($rows, fn (array $u): bool => $this->matchesStatus($u, $status)));
+    }
+
+    private function matchesStatus(array $u, string $status): bool
+    {
+        return match ($status) {
+            'enabled'  => (bool) $u['enabled'],
+            'disabled' => !$u['enabled'],
+            'locked'   => (bool) $u['locked'],
+            'synced'   => (bool) (int) $u['synchronized'],
+            'local'    => !(int) $u['synchronized'],
+            'setup'    => (bool) $u['enabled'] && !($u['ready'] ?? true),
+            default    => true,
+        };
+    }
+
+    /** Adds last_login and ready to each row (the files backend reads last_login per user). */
+    private function withSignIn(array $rows): array
+    {
+        $enrol = new SelfEnrol();
+        $done = $enrol->doneUsers();
+        $resets = $enrol->resets();
+        foreach ($rows as &$u) {
+            if (!array_key_exists('last_login', $u)) {
+                $this->engine->SetUser($u['user']);
+                $u['last_login'] = (int) $this->engine->GetUserLastLogin() ?: null;
+            }
+            $key = mb_strtolower(trim($u['user']), 'UTF-8');
+            $u['ready'] = '' !== $u['token'] || isset($done[$key]) || (null !== $u['last_login'] && $u['last_login'] > (int) ($resets[$key] ?? 0));
+        }
+        unset($u);
+        return $rows;
+    }
+
+    /** SQL connection to the users table, or null. */
+    private function sqlConnect(): ?array
     {
         $c = $this->engine->_config_data;
         [$host, $port] = array_pad(explode(':', (string) ($c['sql_server'] ?? '')), 2, '3306');
@@ -81,7 +150,12 @@ final class Users
             return null;
         }
         $db->set_charset('utf8mb4');
-        $table = '`' . str_replace('`', '', (string) ($c['sql_users_table'] ?? 'multiotp_users')) . '`';
+        return [$db, '`' . str_replace('`', '', (string) ($c['sql_users_table'] ?? 'multiotp_users')) . '`'];
+    }
+
+    /** @return array{0: string, 1: string, 2: list<mixed>} WHERE clause, bind types, parameters */
+    private function sqlWhere(string $query, string $status): array
+    {
         $where = [];
         $types = '';
         $params = [];
@@ -92,17 +166,43 @@ final class Users
             $types .= 'ssssss';
             array_push($params, $like, $like, $like, $like, $like, $like);
         }
-        $where[] = match ($status) {
-            'enabled'  => '`desactivated` = 0',
-            'disabled' => '`desactivated` = 1',
-            'locked'   => '`locked` = 1',
-            'synced'   => '`synchronized` = 1',
-            'local'    => '`synchronized` = 0',
-            default    => '1 = 1',
-        };
-        $sqlWhere = implode(' AND ', $where);
+        if ('setup' === $status) {
+            // no key fob, never signed in, no set-up recorded here (an administrator's "set up again" is not seen here)
+            $where[] = "`desactivated` = 0 AND `token_serial` = '' AND `last_login` = 0";
+            $done = array_keys((new SelfEnrol())->doneUsers());
+            if ([] !== $done) {
+                $where[] = 'LOWER(`user`) NOT IN (' . implode(',', array_fill(0, count($done), '?')) . ')';
+                $types .= str_repeat('s', count($done));
+                array_push($params, ...array_map('strval', $done));
+            }
+        } else {
+            $where[] = match ($status) {
+                'enabled'  => '`desactivated` = 0',
+                'disabled' => '`desactivated` = 1',
+                'locked'   => '`locked` = 1',
+                'synced'   => '`synchronized` = 1',
+                'local'    => '`synchronized` = 0',
+                default    => '1 = 1',
+            };
+        }
+        return [implode(' AND ', $where), $types, $params];
+    }
+
+    /**
+     * The same search in SQL (MariaDB / MySQL backend): one page and a count, so 100,000 users
+     * are not read into PHP. null: no connection (the caller falls back to the engine).
+     */
+    private function searchSql(string $query, string $status, int $page, int $perPage): ?array
+    {
+        $connection = $this->sqlConnect();
+        if (null === $connection) {
+            return null;
+        }
+        [$db, $table] = $connection;
+        [$sqlWhere, $types, $params] = $this->sqlWhere($query, $status);
         $count = $db->prepare("SELECT COUNT(*) FROM $table WHERE $sqlWhere");
-        $rows = $db->prepare("SELECT `user`, `display_name`, `description`, `email`, `group`, `token_serial`, `desactivated`, `locked`, `synchronized`
+        $rows = $db->prepare("SELECT `user`, `display_name`, `description`, `email`, `group`, `token_serial`, `desactivated`, `locked`, `synchronized`,
+            `synchronized_dn`, `synchronized_server`, `last_login`
             FROM $table WHERE $sqlWhere ORDER BY `user` LIMIT ? OFFSET ?");
         if (false === $count || false === $rows) {
             $db->close();
@@ -121,10 +221,37 @@ final class Users
         foreach ($rows->get_result()->fetch_all(MYSQLI_ASSOC) as $r) {
             $users[] = ['user' => $r['user'], 'display_name' => (string) $r['display_name'], 'description' => (string) $r['description'],
                 'email' => (string) $r['email'], 'group' => (string) $r['group'], 'token' => (string) $r['token_serial'],
-                'enabled' => 0 === (int) $r['desactivated'], 'locked' => 1 === (int) $r['locked'], 'synchronized' => (int) $r['synchronized']];
+                'enabled' => 0 === (int) $r['desactivated'], 'locked' => 1 === (int) $r['locked'], 'synchronized' => (int) $r['synchronized'],
+                'synced_dn' => (string) $r['synchronized_dn'], 'synced_server' => (string) $r['synchronized_server'],
+                'last_login' => (int) $r['last_login'] ?: null];
         }
         $db->close();
-        return ['total' => $total, 'users' => $users];
+        return ['total' => $total, 'users' => $this->withSignIn($users)];
+    }
+
+    private function countsSql(string $query, array $statuses): ?array
+    {
+        $connection = $this->sqlConnect();
+        if (null === $connection) {
+            return null;
+        }
+        [$db, $table] = $connection;
+        $out = [];
+        foreach ($statuses as $status) {
+            [$sqlWhere, $types, $params] = $this->sqlWhere($query, $status);
+            $count = $db->prepare("SELECT COUNT(*) FROM $table WHERE $sqlWhere");
+            if (false === $count) {
+                $db->close();
+                return null;
+            }
+            if ('' !== $types) {
+                $count->bind_param($types, ...$params);
+            }
+            $count->execute();
+            $out[$status] = (int) ($count->get_result()->fetch_row()[0] ?? 0);
+        }
+        $db->close();
+        return $out;
     }
 
     public function exists(string $user): bool

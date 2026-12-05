@@ -729,3 +729,32 @@ pre:has(> code) { position: relative; }
 
 /* a secret shown once (uninstall code of a computer) */
 .secret-once { font-size: 1.1rem; letter-spacing: .08em; user-select: all; padding: .15em .5em; }
+
+/* Users page: filter chips and groups (directory domain, computer, local accounts) */
+.chips { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0 0 var(--space-4); }
+.chip { display: inline-flex; align-items: center; gap: .4rem; padding: .35rem .85rem; border-radius: 999px; border: 1px solid var(--border-strong); color: var(--muted); text-decoration: none; font-size: .875rem; font-weight: 500; }
+.chip:hover { color: var(--text-strong); border-color: var(--accent); }
+.chip-on { background: var(--accent-soft); color: var(--accent-soft-text); border-color: var(--accent); }
+.chip-count { font-variant-numeric: tabular-nums; }
+.user-group { margin: 0 0 var(--space-4); }
+.user-group > summary { display: flex; align-items: center; gap: .75rem; padding: .65rem .9rem; margin-bottom: .5rem; cursor: pointer; list-style: none; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.user-group > summary::-webkit-details-marker { display: none; }
+.user-group > summary::before { content: ""; width: .45rem; height: .45rem; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg); transition: transform .15s; flex: none; }
+.user-group[open] > summary::before { transform: rotate(45deg); }
+.user-group > summary:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 2px; }
+.user-group-icon { width: 1.25rem; height: 1.25rem; flex: none; fill: none; stroke: var(--muted); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.user-group-name { display: flex; flex-direction: column; min-width: 0; }
+.user-group-name .muted { font-size: .8rem; }
+.user-group-link { margin-left: auto; font-size: .8rem; }
+.user-group-count { color: var(--muted); font-size: .8rem; white-space: nowrap; }
+.user-group-link + .user-group-count { margin-left: .75rem; }
+.user-group-name + .user-group-count { margin-left: auto; }
+.users-table { table-layout: fixed; }
+.table.users-table thead th.col-check:first-child { width: 2.75rem; padding-right: .8rem; }
+.users-table .col-groups { width: 22%; }
+.users-table .col-signin { width: 22%; }
+.users-table .col-last { width: 9.5rem; }
+.users-table td { overflow-wrap: anywhere; }
+.users-table td.person a { display: block; }
+.users-table td.person .muted { display: block; }
+.users-table .badge { margin: 0 .2rem .2rem 0; }
