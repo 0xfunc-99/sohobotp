@@ -450,9 +450,15 @@ check('hardware token removed', str_contains($admin->body, 'Software (TOTP)'));
 $admin->get('/portal/index.php?r=user-new');
 $admin->post('/portal/index.php?r=user-new', ['user' => 'temp.one', 'token_serial' => '']);
 $admin->get('/portal/index.php?r=users');
+check('users page: filter chips and the local accounts group', str_contains($admin->body, 'Needs setup <span class="chip-count">') && str_contains($admin->body, 'Local accounts'));
+$admin->get('/portal/index.php?r=users&status=setup');
+check('needs setup lists a user who never signed in, not one who did', str_contains($admin->body, '>temp.one</a>') && str_contains($admin->body, 'Not set up yet') && !str_contains($admin->body, '>contractor.eve</a>'));
+$admin->get('/portal/index.php?r=users');
 $admin->post('/portal/index.php?r=user-bulk', ['op' => 'disable', 'users' => ['temp.one', 'contractor.eve']]);
 $admin->get('/portal/index.php?r=users&status=disabled');
 check('bulk disable', str_contains($admin->body, '>temp.one</a>') && str_contains($admin->body, '>contractor.eve</a>'));
+$admin->get('/portal/index.php?r=users');
+check('"All" leaves disabled users out (they have their own chip)', !str_contains($admin->body, '>temp.one</a>') && str_contains($admin->body, 'Disabled <span class="chip-count">2</span>'));
 $admin->post('/portal/index.php?r=user-bulk', ['op' => 'delete', 'users' => ['temp.one']]);
 $admin->get('/portal/index.php?r=users');
 check('bulk delete', !str_contains($admin->body, '>temp.one</a>'));
@@ -511,6 +517,7 @@ $admin->get('/portal/index.php?r=job&id=' . $syncId);
 check('sync result lists created users', str_contains($admin->body, '<strong>Created:</strong> alice, bob, carol, dave'), strip_tags(substr($admin->body, strpos($admin->body, 'Created') ?: 0, 200)));
 $admin->get('/portal/index.php?r=users&status=synced');
 check('synced users listed as from directory', str_contains($admin->body, '>alice</a>') && str_contains($admin->body, '>dave</a>'));
+check('directory users grouped under their domain', str_contains($admin->body, '<strong>example.test</strong>'));
 $admin->get('/portal/index.php?r=user&u=alice');
 check('synced user shows its DN', str_contains($admin->body, 'uid=alice,ou=people,dc=example,dc=test'));
 
@@ -775,6 +782,15 @@ $reply = $gatewayAsk('carol', 'carol-test-password', next_code($carolSeed, $caro
 check('auth/login: directory password checked against LDAP, then the code: accepted', 'accepted' === ($reply['result'] ?? ''), json_encode($reply));
 check('auth/login: audit says why, never the password', str_contains((string) file_get_contents(Portal\Config::auditFile()), 'wrong directory password')
     && !str_contains((string) file_get_contents(Portal\Config::auditFile()), 'carol-test-password'));
+// a website with its own AD login behind the gateway: the gateway asks for the code alone
+$codeAsk = static function (string $user, string $code, bool $codeOnly): array {
+    Portal\MultiotpService::reset();
+    return Portal\Api::route('POST', '/v1/auth/check', ['user' => $user, 'code' => $code] + ($codeOnly ? ['code_only' => true] : []), ['name' => 'e2e', 'scopes' => ['auth.check']])[1];
+};
+$reply = $codeAsk('carol', next_code($carolSeed, $carolStep), false);
+check('auth/check: a synced user with a PIN prefix is not accepted on the code alone', 'accepted' !== ($reply['result'] ?? ''), json_encode($reply));
+$reply = $codeAsk('carol', next_code($carolSeed, $carolStep), true);
+check('auth/check with code_only (website checks the password itself): the code alone is accepted, as at the Windows sign-in', 'accepted' === ($reply['result'] ?? ''), json_encode($reply));
 
 // ---------------------------------------------------------------- stage 4: endpoints, enrolment, agent API
 require __DIR__ . '/AgentSim.php';

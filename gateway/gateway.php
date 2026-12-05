@@ -235,7 +235,7 @@ function sign_in_post(array $runtime, string $csrfName, string $ip, bool $withPa
     }
     [$answer, $error] = $withPassword
         ? portal_call($runtime, '/v1/auth/login', ['user' => $user, 'password' => $password, 'code' => $code])
-        : portal_call($runtime, '/v1/auth/check', ['user' => $user, 'code' => $code]);
+        : portal_call($runtime, '/v1/auth/check', ['user' => $user, 'code' => $code, 'code_only' => true]);
     if (null !== $error) {
         log_line("portal error: $error");
         return [null, 'SohobOTP could not check the sign-in right now. Try again in a minute; if it goes on, tell your administrator.'];
@@ -271,7 +271,7 @@ function sign_in_form(array $site, string $intro, string $csrfName, string $acti
         . '<input type="hidden" name="csrf" value="' . e($csrf) . '">'
         . '<label for="user">User name</label><input type="text" id="user" name="user" autocomplete="username" required autofocus value="' . e((string) ($_POST['user'] ?? '')) . '">'
         . ($withPassword ? '<label for="password">Password</label><input type="password" id="password" name="password" autocomplete="current-password" required>' : '')
-        . '<label for="code">Code</label><input type="text" id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" required>'
+        . '<label for="code">Code</label><input type="text" id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="12" required>'
         . '<button type="submit">Sign in</button></form>');
 }
 

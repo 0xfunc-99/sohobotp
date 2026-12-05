@@ -24,7 +24,8 @@ $user = strtolower((string) preg_replace(['/^[^\\\\]+\\\\/', '/@.*$/'], '', $typ
 $code = (string) ($in['code'] ?? '');
 $known = ['alice' => ['Finance'], 'bob' => ['IT']];
 if ('/portal/api.php/v1/auth/check' === $path && 'POST' === $_SERVER['REQUEST_METHOD']) {
-    $result = !isset($known[$user]) ? 'unknown' : ('123456' === $code ? 'accepted' : ('999999' === $code ? 'locked' : 'rejected'));
+    // the gateway must ask for the code alone (code_only), or users with a PIN prefix are refused
+    $result = !isset($known[$user]) ? 'unknown' : ('123456' === $code && true === ($in['code_only'] ?? null) ? 'accepted' : ('999999' === $code ? 'locked' : 'rejected'));
 } elseif ('/portal/api.php/v1/auth/login' === $path && 'POST' === $_SERVER['REQUEST_METHOD']) {
     $result = !isset($known[$user]) ? 'unknown' : ('999999' === $code ? 'locked' : ('123456' === $code && 'pw-' . $user === ($in['password'] ?? '') ? 'accepted' : 'rejected'));
 } else {

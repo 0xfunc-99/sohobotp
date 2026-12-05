@@ -306,7 +306,7 @@ failed key guesses count against the client address (20 in 15 minutes: 429).
 | `POST /v1/users/{user}/unlock` | `users.write` | |
 | `POST /v1/users/{user}/route` | `users.write` | `{"route": "sohobotp" \| "vip"}` (Symantec VIP migration) |
 | `POST /v1/users/{user}/enroll` | `tokens.write` | new software authenticator: `provisioning_uri` (moves the user to SohobOTP) |
-| `POST /v1/auth/check` | `auth.check` | `{"user", "code"}` → `accepted` (with the user's `groups`), `rejected`, `locked`, `disabled`, `unknown` (the engine's lockout applies). `DOMAIN\user` and `user@domain` are accepted. |
+| `POST /v1/auth/check` | `auth.check` | `{"user", "code"}` → `accepted` (with the user's `groups`), `rejected`, `locked`, `disabled`, `unknown` (the engine's lockout applies). `DOMAIN\user` and `user@domain` are accepted. With `"code_only": true` (for callers that check the password themselves, such as the login gateway in front of a website with its own AD login) the code is checked alone, as at the Windows sign-in, even for users with a PIN or directory password prefix. |
 | `POST /v1/auth/login` | `auth.login` | `{"user", "password", "code"}`: the code, then the **directory password** (bind to AD/LDAP as the user); the same results. Only for users synchronised from the directory. For web sign-in pages and the login gateway. |
 | `GET /v1/gateway/config` | `gateway.read` | the websites of the login gateway (portal → Websites), enabled ones only |
 | `GET /v1/endpoints` | `endpoints.read` | machines with the agent (no keys) |

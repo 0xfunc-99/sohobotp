@@ -203,16 +203,25 @@ final class Api
                 if ('' === $typed || '' === $code) {
                     throw new ApiError('invalid', 422, '"user" and "code" are required.');
                 }
+                // "code_only": the caller checks the password itself (a website with its own AD
+                // login behind the login gateway), so the code is checked alone, as at the Windows
+                // sign-in, without the PIN or directory password users may have in front of it.
+                $codeOnly = true === ($body['code_only'] ?? false);
                 $user = self::resolveUser($users, $typed);
                 $result = 'unknown';
                 $groups = [];
                 if (null !== $user) {
                     $engine = MultiotpService::get();
                     $engine->SetUser($user);
-                    $result = self::codeResult((int) $engine->CheckToken($code));
+                    $engine->SetCredentialProviderMode($codeOnly);
+                    try {
+                        $result = self::codeResult((int) $engine->CheckToken($code));
+                    } finally {
+                        $engine->SetCredentialProviderMode(false);
+                    }
                     $groups = 'accepted' === $result ? self::groupsOf($engine) : [];
                 }
-                $audit->record('api.auth_check', 'accepted' === $result ? 'success' : 'failure', $user ?? $typed, ['result' => $result]);
+                $audit->record('api.auth_check', 'accepted' === $result ? 'success' : 'failure', $user ?? $typed, ['result' => $result] + ($codeOnly ? ['code_only' => true] : []));
                 return [200, ['user' => $user ?? $typed, 'result' => $result] + ('accepted' === $result ? ['groups' => $groups] : [])];
 
             case 'POST v1/auth/login':
