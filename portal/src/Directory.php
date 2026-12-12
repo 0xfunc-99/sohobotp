@@ -189,12 +189,48 @@ final class Directory
     public function testConnection(): array
     {
         try {
-            [$connection, , $bindName, $server] = $this->bindServiceAccount();
+            [$connection, $settings, $bindName, $server] = $this->bindServiceAccount();
         } catch (ValidationException $failed) {
             return ['ok' => false, 'message' => $failed->getMessage(), 'log' => []];
         }
+        // The sign-in alone proves little: a sync also needs the base DN, every Users OU and the
+        // LDAP filter to be accepted, or AD refuses the user search.
+        $problem = self::searchProblem($connection, $settings);
         ldap_unbind($connection);
-        return ['ok' => true, 'message' => "Connected and authenticated with the service account ($bindName, on $server).", 'log' => []];
+        if (null !== $problem) {
+            return ['ok' => false, 'message' => "Signed in as $bindName on $server, but $problem", 'log' => []];
+        }
+        $checked = array_merge(['the base DN'], '' !== trim($settings['users_dn']) ? ['the Users OU'] : [], '' !== trim($settings['ldap_filter']) ? ['the LDAP filter'] : []);
+        $last = array_pop($checked);
+        $list = [] === $checked ? $last : implode(', ', $checked) . ' and ' . $last;
+        return ['ok' => true, 'message' => "Connected and authenticated with the service account ($bindName, on $server). "
+            . ucfirst($list) . (str_contains($list, ' and ') ? ' are' : ' is') . ' accepted.', 'log' => []];
+    }
+
+    /** Why AD would refuse the sync's user search, or null when the base DN, Users OUs and filter are accepted. */
+    private static function searchProblem($connection, array $settings): ?string
+    {
+        $exists = static fn (string $dn): bool => false !== @ldap_read($connection, $dn, '(objectClass=*)', ['dn']);
+        $why = static fn (): string => ldap_errno($connection) . ': ' . ldap_error($connection);
+        $base = trim($settings['base_dn']);
+        if ('' === $base || !$exists($base)) {
+            return "the base DN \"$base\" does not exist in this directory ({$why()}). For the domain corp.example it is DC=corp,DC=example.";
+        }
+        $scopes = array_values(array_filter(array_map('trim', explode(';', $settings['users_dn'])), 'strlen'));
+        foreach ($scopes as $dn) {
+            if (!$exists($dn)) {
+                return "the Users OU / DN \"$dn\" does not exist ({$why()}). Leave it empty to search the whole base DN.";
+            }
+        }
+        $filter = trim($settings['ldap_filter']);
+        if ('' !== $filter) {
+            $id = trim($settings['cn_identifier']) ?: (in_array($settings['server_type'], [1, 3], true) ? 'sAMAccountName' : 'uid');
+            $filter = str_replace(['{cn_identifier}', '{username}', '{groups_filtering}'], [$id, '*', ''], $filter);
+            if (false === @ldap_search($connection, $scopes[0] ?? $base, $filter, ['dn'], 0, 1) && 4 !== ldap_errno($connection)) {
+                return "the LDAP filter is refused ({$why()}). Empty the \"LDAP filter (advanced)\" field to use the default.";
+            }
+        }
+        return null;
     }
 
     /** What a sync would do, without changing anything. Runs in the worker. */

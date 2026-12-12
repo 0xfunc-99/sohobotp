@@ -15380,7 +15380,7 @@ class Multiotp
 
                       if ($ldap_connection->IsError()) {
                           $this->EnableLdapError();
-                          $this->WriteLog("Error: LDAP connection failed", false, false, _MULTIOTP_LDAP_CONNECTION_ERROR_, 'LDAP', "");
+                          $this->WriteLog("Error: LDAP connection failed".(("" != $ldap_connection->ErrorMessage()) ? ": ".$ldap_connection->ErrorMessage() : ""), false, false, _MULTIOTP_LDAP_CONNECTION_ERROR_, 'LDAP', "");
                           return FALSE;
                       }
                       if ("" != $ldap_connection->get_warning_message()) {
@@ -15751,7 +15751,7 @@ class Multiotp
 
                       if ($ldap_connection->IsError()) {
                           $this->EnableLdapError();
-                          $this->WriteLog("Error: LDAP connection failed", false, false, _MULTIOTP_LDAP_CONNECTION_ERROR_, 'LDAP', "");
+                          $this->WriteLog("Error: LDAP connection failed".(("" != $ldap_connection->ErrorMessage()) ? ": ".$ldap_connection->ErrorMessage() : ""), false, false, _MULTIOTP_LDAP_CONNECTION_ERROR_, 'LDAP', "");
                           return FALSE;
                       }
                       if ("" != $ldap_connection->get_warning_message()) {
@@ -16321,7 +16321,7 @@ class Multiotp
 
                       if ($ldap_connection->IsError()) {
                           $this->EnableLdapError();
-                          $this->WriteLog("Error: LDAP connection failed", false, false, _MULTIOTP_LDAP_CONNECTION_ERROR_, 'LDAP', "");
+                          $this->WriteLog("Error: LDAP connection failed".(("" != $ldap_connection->ErrorMessage()) ? ": ".$ldap_connection->ErrorMessage() : ""), false, false, _MULTIOTP_LDAP_CONNECTION_ERROR_, 'LDAP', "");
                           if (file_exists($ldap_sync_file_lock)) {
                               unlink($ldap_sync_file_lock);
                           }

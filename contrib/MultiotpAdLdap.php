@@ -919,7 +919,7 @@ class MultiotpAdLdap {
         $sr = ldap_search($this->_conn, $this->_base_dn, $filter, $fields,
           0, 0, 0, LDAP_DEREF_NEVER,
           [['oid' => LDAP_CONTROL_PAGEDRESULTS, 'value' => ['size' => $this->_paging_size, 'cookie' => $paging_cookie]]]);
-          ldap_parse_result($this->_conn, $sr, $error_code , $matched_dn , $error_message , $referrals, $controls);
+          if (FALSE !== $sr) ldap_parse_result($this->_conn, $sr, $error_code , $matched_dn , $error_message , $referrals, $controls);
         if (isset($controls[LDAP_CONTROL_PAGEDRESULTS]['value']['cookie'])) {
           $paging_cookie = $controls[LDAP_CONTROL_PAGEDRESULTS]['value']['cookie'];
         } else {
@@ -1201,7 +1201,7 @@ class MultiotpAdLdap {
           $this->_oui_paged_sr = @ldap_search($this->_conn_paged, $this->_users_dn, $filter, $fields,
             0, 0, 0, LDAP_DEREF_NEVER,
             [['oid' => LDAP_CONTROL_PAGEDRESULTS, 'value' => ['size' => $this->_paging_size, 'cookie' => $this->_paging_cookie]]]);
-            ldap_parse_result($this->_conn_paged, $this->_oui_paged_sr, $error_code , $matched_dn , $error_message , $referrals, $controls);
+            if (FALSE !== $this->_oui_paged_sr) ldap_parse_result($this->_conn_paged, $this->_oui_paged_sr, $error_code , $matched_dn , $error_message , $referrals, $controls);
             if (isset($controls[LDAP_CONTROL_PAGEDRESULTS]['value']['cookie'])) {
               $this->_paging_cookie = $controls[LDAP_CONTROL_PAGEDRESULTS]['value']['cookie'];
           } else {
@@ -1211,6 +1211,10 @@ class MultiotpAdLdap {
           $this->_oui_paged_sr = @ldap_search($this->_conn_paged, $this->_users_dn, $filter, $fields);
         }
 
+        if (FALSE === $this->_oui_paged_sr) { // SohobOTP: report a refused search instead of reading it as "no users"
+          $this->_error = TRUE;
+          $this->_error_message = 'AD/LDAP user search in "'.$this->_users_dn.'" failed ('.ldap_errno($this->_conn_paged).': '.ldap_error($this->_conn_paged).'). Check the Users OU / DN, the base DN and the LDAP filter.';
+        }
         if (4 == ldap_errno($this->_conn_paged)) { // 4 = LDAP_SIZELIMIT_EXCEEDED
           $cr = @ldap_count_entries($this->_conn_paged, $this->_oui_paged_sr);
           $this->_warning_message = "LDAP server cannot return more than $cr records.";
@@ -1519,7 +1523,7 @@ class MultiotpAdLdap {
           $sr = @ldap_search($this->_conn, $this->_base_dn, $filter, $fields,
             0, 0, 0, LDAP_DEREF_NEVER,
             [['oid' => LDAP_CONTROL_PAGEDRESULTS, 'value' => ['size' => $this->_paging_size, 'cookie' => $paging_cookie]]]);
-            ldap_parse_result($this->_conn, $sr, $error_code , $matched_dn , $error_message , $referrals, $controls);
+            if (FALSE !== $sr) ldap_parse_result($this->_conn, $sr, $error_code , $matched_dn , $error_message , $referrals, $controls);
           if (isset($controls[LDAP_CONTROL_PAGEDRESULTS]['value']['cookie'])) {
             $paging_cookie = $controls[LDAP_CONTROL_PAGEDRESULTS]['value']['cookie'];
           } else {

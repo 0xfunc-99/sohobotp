@@ -542,6 +542,39 @@ check('directory page shows last sync', str_contains($admin->body, '1 disabled')
 $admin->get('/portal/index.php?r=dashboard');
 check('dashboard shows directory sync', str_contains($admin->body, 'Directory synchronisation') && str_contains($admin->body, 'manual only'));
 
+// a search AD/LDAP refuses (OU that does not exist, broken filter, wrong base DN): the test says
+// which setting is wrong, and the sync stops with the directory's reason instead of crashing
+// (ldap_parse_result(false)) or reading the refusal as "no users" and disabling everybody
+$scopeFilter = '(&(objectClass=posixAccount)({cn_identifier}={username})(memberOf=cn=mfa-users,ou=groups,dc=example,dc=test))';
+$admin->get('/portal/index.php?r=directory');
+$admin->post('/portal/index.php?r=directory-save', ['users_dn' => 'ou=nobody,dc=example,dc=test', 'ldap_filter' => $scopeFilter] + $directoryForm);
+$admin->get('/portal/index.php?r=directory');
+$admin->post('/portal/index.php?r=directory-test', []);
+check('test connection: a Users OU that does not exist is named', str_contains($admin->body, 'alert-error') && str_contains($admin->body, 'Users OU / DN &quot;ou=nobody,dc=example,dc=test&quot; does not exist'), strip_tags(substr($admin->body, strpos($admin->body, 'alert') ?: 0, 300)));
+$admin->get('/portal/index.php?r=directory');
+$admin->post('/portal/index.php?r=directory-run', ['op' => 'sync']);
+$syncId = job_id($admin);
+check('sync with a refused user search fails', 'failed' === wait_job($admin, $syncId));
+$admin->get('/portal/index.php?r=job&id=' . $syncId);
+check('failed sync says what the directory answered, no PHP error', str_contains($admin->body, 'user search in') && str_contains($admin->body, 'ou=nobody') && !str_contains($admin->body, 'ldap_parse_result'), strip_tags(substr($admin->body, strpos($admin->body, 'alert') ?: 0, 400)));
+Portal\MultiotpService::reset();
+check('refused search disabled nobody', 1 === (int) Portal\MultiotpService::get()->GetUserActivated('alice') && 1 === (int) Portal\MultiotpService::get()->GetUserActivated('bob'));
+$admin->get('/portal/index.php?r=directory');
+$admin->post('/portal/index.php?r=directory-save', ['ldap_filter' => '(&(objectClass=posixAccount'] + $directoryForm);
+$admin->get('/portal/index.php?r=directory');
+$admin->post('/portal/index.php?r=directory-test', []);
+check('test connection: a broken LDAP filter is named', str_contains($admin->body, 'LDAP filter is refused'), strip_tags(substr($admin->body, strpos($admin->body, 'alert') ?: 0, 300)));
+$admin->get('/portal/index.php?r=directory');
+$admin->post('/portal/index.php?r=directory-save', ['base_dn' => 'dc=nowhere,dc=test', 'users_dn' => ''] + $directoryForm);
+$admin->get('/portal/index.php?r=directory');
+$admin->post('/portal/index.php?r=directory-test', []);
+check('test connection: a base DN that does not exist is named', str_contains($admin->body, 'base DN &quot;dc=nowhere,dc=test&quot; does not exist'), strip_tags(substr($admin->body, strpos($admin->body, 'alert') ?: 0, 300)));
+$admin->get('/portal/index.php?r=directory');
+$admin->post('/portal/index.php?r=directory-save', ['ldap_filter' => $scopeFilter] + $directoryForm);
+$admin->get('/portal/index.php?r=directory');
+$admin->post('/portal/index.php?r=directory-test', []);
+check('test connection: base DN, Users OU and filter accepted', str_contains($admin->body, 'Connected and authenticated') && str_contains($admin->body, 'the Users OU and the LDAP filter are accepted'), strip_tags(substr($admin->body, strpos($admin->body, 'alert') ?: 0, 300)));
+
 // ---------------------------------------------------------------- self-service "Set up my code" (enrol.php)
 $user = new Browser($base);
 $user->get('/portal/enrol.php');
