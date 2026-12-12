@@ -20,8 +20,14 @@ defined('PORTAL_ROOT') || exit;
 final class Session
 {
     /** $name: the self-service set-up page (enrol.php) uses its own cookie, never the administrators' one. */
-    public static function start(bool $https, string $name = 'motp_portal'): void
+    /**
+     * $sameSite / $idle / $absolute: the sign-in page for applications (signin.php) is reached by a
+     * redirect from another site, so its cookie is Lax and lives as long as its single sign-on.
+     */
+    public static function start(bool $https, string $name = 'motp_portal', string $sameSite = 'Strict', ?int $idle = null, ?int $absolute = null): void
     {
+        $idle ??= Config::idleTimeout();
+        $absolute ??= Config::absoluteTimeout();
         if (PHP_SESSION_ACTIVE === session_status()) {
             return;
         }
@@ -29,21 +35,21 @@ final class Session
         ini_set('session.use_only_cookies', '1');
         ini_set('session.use_trans_sid', '0');
         session_cache_limiter(''); // keep our own Cache-Control: no-store
-        ini_set('session.gc_maxlifetime', (string) max(Config::idleTimeout(), 1440));
+        ini_set('session.gc_maxlifetime', (string) max($idle, 1440));
         session_name($https ? '__Host-' . $name : $name);
         session_set_cookie_params([
             'lifetime' => 0,
             'path'     => '/',
             'secure'   => $https,
             'httponly' => true,
-            'samesite' => 'Strict',
+            'samesite' => 'Lax' === $sameSite ? 'Lax' : 'Strict',
         ]);
         session_start();
 
         $now = time();
         $created = $_SESSION['created_at'] ?? $now;
         $lastSeen = $_SESSION['last_seen'] ?? $now;
-        if ($now - $lastSeen > Config::idleTimeout() || $now - $created > Config::absoluteTimeout()) {
+        if ($now - $lastSeen > $idle || $now - $created > $absolute) {
             $expired = isset($_SESSION['stage']);
             self::reset();
             if ($expired) {

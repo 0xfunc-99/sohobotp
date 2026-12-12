@@ -301,7 +301,7 @@ final class Api
         return '' !== $short && $users->exists($short) ? $short : null;
     }
 
-    private static function codeResult(int $rc): string
+    public static function codeResult(int $rc): string
     {
         return match (true) {
             0 === $rc                     => 'accepted',
@@ -312,7 +312,7 @@ final class Api
     }
 
     /** @return list<string> the user's SohobOTP groups (from the directory sync: comma separated) */
-    private static function groupsOf(\Multiotp $engine): array
+    public static function groupsOf(\Multiotp $engine): array
     {
         return array_values(array_filter(array_map('trim', explode(',', (string) $engine->GetUserGroup())), 'strlen'));
     }

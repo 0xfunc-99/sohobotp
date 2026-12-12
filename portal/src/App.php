@@ -101,6 +101,7 @@ final class App
         $directory = new DirectoryController($this->admin, $this->audit, $this->view);
         $radius = new RadiusController($this->admin, $this->audit, $this->view);
         $websites = new WebsitesController($this->admin, $this->audit, $this->view);
+        $signInApps = new SignInAppsController($this->admin, $this->audit, $this->view);
         $endpoints = new EndpointsController($this->admin, $this->audit, $this->view);
         $apiKeys = new ApiKeysController($this->admin, $this->audit, $this->view);
         $database = new DatabaseController($this->admin, $this->audit, $this->view);
@@ -120,6 +121,10 @@ final class App
             'websites'             => $websites->index(),
             'website'              => $websites->site(),
             'website-delete'       => $websites->delete(),
+            'sign-in-apps'         => $signInApps->index(),
+            'sign-in-app'          => $signInApps->app(),
+            'sign-in-app-secret'   => $signInApps->secret(),
+            'sign-in-app-delete'   => $signInApps->delete(),
             'endpoints'             => $endpoints->index(),
             'endpoint'              => $endpoints->endpoint(),
             'endpoint-groups'       => $endpoints->groups(),

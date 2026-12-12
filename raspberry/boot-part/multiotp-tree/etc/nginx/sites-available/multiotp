@@ -57,9 +57,22 @@ server {
             fastcgi_pass unix:/var/run/php5-fpm.sock;
     }
 
-    # multiOTP management portal: allowlist. Only /portal/, portal/index.php, portal/agent.php, portal/cp.php, portal/api.php, portal/get.php
+    # SohobOTP sign-in provider (OpenID Connect): /portal/oidc.php/.well-known/openid-configuration,
+    # /jwks, /token, /userinfo (path after oidc.php = PATH_INFO). The sign-in page is portal/signin.php.
+    location ~ ^/portal/oidc\.php(/[A-Za-z0-9._~%-]+(/[A-Za-z0-9._~%-]+)?)?$ {
+            include /etc/nginx/fastcgi_params;
+            fastcgi_param HTTPS on;
+            fastcgi_split_path_info ^(/portal/oidc\.php)(/.*)$;
+            fastcgi_param SCRIPT_FILENAME $document_root/portal/oidc.php;
+            fastcgi_param PATH_INFO $fastcgi_path_info;
+            fastcgi_param HTTP_AUTHORIZATION $http_authorization;
+            fastcgi_pass unix:/var/run/php5-fpm.sock;
+    }
+
+    # multiOTP management portal: allowlist. Only /portal/, portal/index.php, portal/agent.php, portal/cp.php, portal/api.php, portal/get.php,
+    # portal/signin.php, portal/oidc.php
     # and portal/assets/ are public; source, templates, CLI, tests, docs, task files and README are not.
-    location ~ ^/portal/(?!$|index\.php$|agent\.php$|cp\.php$|ha\.php$|enrol\.php$|get\.php$|api\.php|assets/) {
+    location ~ ^/portal/(?!$|index\.php$|agent\.php$|cp\.php$|ha\.php$|enrol\.php$|get\.php$|signin\.php$|oidc\.php|api\.php|assets/) {
       deny all;
       return 404;
     }

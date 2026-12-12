@@ -825,6 +825,111 @@ check('auth/check: a synced user with a PIN prefix is not accepted on the code a
 $reply = $codeAsk('carol', next_code($carolSeed, $carolStep), true);
 check('auth/check with code_only (website checks the password itself): the code alone is accepted, as at the Windows sign-in', 'accepted' === ($reply['result'] ?? ''), json_encode($reply));
 
+// ---------------------------------------------------------------- sign-in apps (OpenID Connect provider)
+$admin->get('/portal/index.php?r=sign-in-apps');
+check('sign-in apps page served', 200 === $admin->status && str_contains($admin->body, 'Add an application') && str_contains($admin->body, '/portal/oidc.php'));
+$admin->get('/portal/index.php?r=sign-in-app');
+$admin->post('/portal/index.php?r=sign-in-app', ['name' => 'Test console', 'redirect_uris' => 'http://evil.example/cb', 'users' => 'alice', 'password' => '1', 'enabled' => '1']);
+check('sign-in app: plain http return address refused (except localhost)', str_contains($admin->body, 'not valid'));
+$admin->post('/portal/index.php?r=sign-in-app', ['name' => 'Test console', 'redirect_uris' => 'https://app.example.test/callback', 'users' => 'alice', 'password' => '1', 'enabled' => '1']);
+preg_match('/<p class="secret"><code>([A-Za-z0-9_-]+)<\/code>/', $admin->body, $m);
+$oidcSecret = $m[1] ?? '';
+preg_match('/<code>(sohob-[0-9a-f]+)<\/code>/', $admin->body, $m);
+$oidcClient = $m[1] ?? '';
+check('sign-in app added: client ID and secret shown once', '' !== $oidcClient && 43 === strlen($oidcSecret));
+check('client secret stored only as a hash', !str_contains((string) file_get_contents(Portal\Config::dataDir() . '/sign-in-apps.json'), $oidcSecret));
+$admin->get('/portal/index.php?r=sign-in-apps');
+check('client secret not shown again', !str_contains($admin->body, $oidcSecret));
+
+$oidc = new Browser($base);
+$oidc->get('/portal/oidc.php/.well-known/openid-configuration');
+$oidc_discovery = json_decode($oidc->body, true) ?: [];
+check('discovery document', 200 === $oidc->status && str_ends_with((string) ($oidc_discovery['issuer'] ?? ''), '/portal/oidc.php')
+    && str_ends_with((string) ($oidc_discovery['authorization_endpoint'] ?? ''), '/portal/signin.php') && ['S256'] === ($oidc_discovery['code_challenge_methods_supported'] ?? null), $oidc->body);
+$oidc_verifier = rtrim(strtr(base64_encode(random_bytes(40)), '+/', '-_'), '=');
+$oidc_challenge = rtrim(strtr(base64_encode(hash('sha256', $oidc_verifier, true)), '+/', '-_'), '=');
+$oidc_authorize = static fn (array $extra = []): string => '/portal/signin.php?' . http_build_query($extra + ['response_type' => 'code', 'client_id' => $oidcClient,
+    'redirect_uri' => 'https://app.example.test/callback', 'scope' => 'openid profile email groups', 'state' => 'st-123', 'nonce' => 'n-456',
+    'code_challenge' => $oidc_challenge, 'code_challenge_method' => 'S256']);
+$oidc_user = new Browser($base);
+$oidc_user->get($oidc_authorize(['redirect_uri' => 'https://evil.example/callback']));
+$oidc_cookie = implode("\n", $oidc_user->headers['set-cookie'] ?? []);
+check('sign-in: an unregistered return address is refused on the page, never redirected to', 400 === $oidc_user->status && '' === $oidc_user->location());
+$oidc_user->get($oidc_authorize(['scope' => 'profile']));
+$oidc_cookie .= "\n" . implode("\n", $oidc_user->headers['set-cookie'] ?? []);
+check('sign-in: without the openid scope the application gets invalid_scope', str_starts_with($oidc_user->location(), 'https://app.example.test/callback?error=invalid_scope') && str_contains($oidc_user->location(), 'state=st-123'));
+$oidc_user->get($oidc_authorize());
+check('sign-in: request kept, page reloads itself', 303 === $oidc_user->status && 'signin.php' === $oidc_user->location());
+$oidc_cookie .= "\n" . implode("\n", $oidc_user->headers['set-cookie'] ?? []);
+$oidc_user->get('/portal/signin.php');
+check('sign-in page asks for the directory password, own Lax cookie', str_contains($oidc_user->body, 'name="password"') && str_contains($oidc_user->body, 'Sign in to Test console')
+    && isset($oidc_user->cookies['sohobotp_signin']) && str_contains($oidc_cookie, 'sohobotp_signin=') && str_contains($oidc_cookie, 'SameSite=Lax'), $oidc_cookie);
+$oidc_user->post('/portal/signin.php', ['step' => 'password', 'username' => 'alice', 'password' => 'wrong-password']);
+check('sign-in: wrong directory password refused', 400 === $oidc_user->status && str_contains($oidc_user->body, 'not correct'), (string) $oidc_user->status);
+$oidc_user->post('/portal/signin.php', ['step' => 'password', 'username' => 'EXAMPLE\\alice', 'password' => 'alice-test-password']);
+$oidc_user->get('/portal/signin.php');
+check('sign-in: right password (DOMAIN\\user accepted), then the code is asked', str_contains($oidc_user->body, 'name="code"') && str_contains($oidc_user->body, '<strong>alice</strong>'));
+$oidc_user->post('/portal/signin.php', ['step' => 'code', 'code' => '000000']);
+check('sign-in: wrong code refused', 400 === $oidc_user->status && str_contains($oidc_user->body, 'not correct'), (string) $oidc_user->status);
+$oidc_user->post('/portal/signin.php', ['step' => 'code', 'code' => next_code($aliceSecret, $aliceStep)]);
+check('sign-in: right code, page reloads itself (no form redirect to another site)', 303 === $oidc_user->status && 'signin.php' === $oidc_user->location());
+$oidc_user->get('/portal/signin.php');
+parse_str((string) parse_url($oidc_user->location(), PHP_URL_QUERY), $oidc_back);
+check('sign-in: back to the application with a one-time ticket, the state and the issuer', 302 === $oidc_user->status && str_starts_with($oidc_user->location(), 'https://app.example.test/callback?')
+    && 'st-123' === ($oidc_back['state'] ?? '') && '' !== ($oidc_back['code'] ?? '') && ($oidc_discovery['issuer'] ?? '') === ($oidc_back['iss'] ?? ''), $oidc_user->location());
+$oidc_ticket = (string) ($oidc_back['code'] ?? '');
+$oidc_exchange = static function (array $oidc_form, string $secret) use ($base, $oidcClient): array {
+    $b = new Browser($base);
+    $b->raw('POST', '/portal/oidc.php/token', http_build_query($oidc_form), ['Content-Type' => 'application/x-www-form-urlencoded',
+        'Authorization' => 'Basic ' . base64_encode(rawurlencode($oidcClient) . ':' . rawurlencode($secret))]);
+    return [$b->status, json_decode($b->body, true) ?: []];
+};
+$oidc_form = ['grant_type' => 'authorization_code', 'code' => $oidc_ticket, 'redirect_uri' => 'https://app.example.test/callback', 'code_verifier' => $oidc_verifier];
+[$oidc_status, $oidc_reply] = $oidc_exchange($oidc_form, 'wrong-secret');
+check('token: wrong client secret refused', 401 === $oidc_status && 'invalid_client' === ($oidc_reply['error'] ?? ''));
+[$oidc_status, $oidc_reply] = $oidc_exchange($oidc_form, $oidcSecret);
+check('token: ticket + secret + PKCE verifier give an ID token and an access token', 200 === $oidc_status && 'Bearer' === ($oidc_reply['token_type'] ?? '') && '' !== ($oidc_reply['access_token'] ?? ''), json_encode($oidc_reply));
+[$oidc_head, $oidc_body, $oidc_sig] = array_pad(explode('.', (string) ($oidc_reply['id_token'] ?? '')), 3, '');
+$oidc_claims = json_decode((string) base64_decode(strtr($oidc_body, '-_', '+/')), true) ?: [];
+$oidc_key = json_decode((string) file_get_contents(Portal\Config::dataDir() . '/oidc-key.json'), true);
+check('ID token signed RS256 with the published key', 1 === openssl_verify("$oidc_head.$oidc_body", (string) base64_decode(strtr($oidc_sig, '-_', '+/')), (string) ($oidc_key['public'] ?? ''), OPENSSL_ALGO_SHA256)
+    && ($oidc_key['kid'] ?? '') === (json_decode((string) base64_decode(strtr($oidc_head, '-_', '+/')), true)['kid'] ?? null));
+$oidc->get('/portal/oidc.php/jwks');
+check('JWKS publishes the same key', str_contains($oidc->body, '"kid":"' . ($oidc_key['kid'] ?? '') . '"') && str_contains($oidc->body, '"kty":"RSA"'));
+check('ID token: user, audience, nonce, password + code', 'alice' === ($oidc_claims['preferred_username'] ?? '') && $oidcClient === ($oidc_claims['aud'] ?? '')
+    && 'n-456' === ($oidc_claims['nonce'] ?? '') && ['pwd', 'otp'] === ($oidc_claims['amr'] ?? null) && ($oidc_discovery['issuer'] ?? '') === ($oidc_claims['iss'] ?? '') && is_array($oidc_claims['groups'] ?? null), json_encode($oidc_claims));
+$oidc_info = new Browser($base);
+$oidc_info->get('/portal/oidc.php/userinfo', ['Authorization' => 'Bearer ' . ($oidc_reply['access_token'] ?? '')]);
+check('userinfo with the access token', 200 === $oidc_info->status && 'alice' === (json_decode($oidc_info->body, true)['preferred_username'] ?? ''), $oidc_info->body);
+$oidc_info->get('/portal/oidc.php/userinfo', ['Authorization' => 'Bearer forged']);
+check('userinfo: unknown token refused', 401 === $oidc_info->status);
+[$oidc_status, $oidc_reply] = $oidc_exchange($oidc_form, $oidcSecret);
+check('token: a ticket works only once', 400 === $oidc_status && 'invalid_grant' === ($oidc_reply['error'] ?? ''));
+
+$oidc_user->get($oidc_authorize(['state' => 'st-2']));
+$oidc_user->get('/portal/signin.php');
+parse_str((string) parse_url($oidc_user->location(), PHP_URL_QUERY), $oidc_back);
+check('single sign-on: signed in once, the next request goes straight back with a ticket', 302 === $oidc_user->status && 'st-2' === ($oidc_back['state'] ?? '') && '' !== ($oidc_back['code'] ?? ''), $oidc_user->location());
+[$oidc_status, $oidc_reply] = $oidc_exchange(['grant_type' => 'authorization_code', 'code' => (string) ($oidc_back['code'] ?? ''), 'redirect_uri' => 'https://app.example.test/callback', 'code_verifier' => 'wrong-verifier-wrong-verifier-wrong-verifier'], $oidcSecret);
+check('token: wrong PKCE verifier refused', 400 === $oidc_status && 'invalid_grant' === ($oidc_reply['error'] ?? ''));
+$oidc_user->get('/portal/signin.php?action=logout&client_id=' . $oidcClient . '&post_logout_redirect_uri=' . rawurlencode('https://evil.example/'));
+check('sign-out: never back to an unregistered address', 200 === $oidc_user->status && '' === $oidc_user->location() && str_contains($oidc_user->body, 'signed out'));
+$oidc_user->get($oidc_authorize(['state' => 'st-3']));
+$oidc_user->get('/portal/signin.php');
+check('after sign-out the password is asked again', 200 === $oidc_user->status && str_contains($oidc_user->body, 'name="password"'));
+
+$oidc_other = new Browser($base);
+$oidc_other->get($oidc_authorize(['state' => 'st-4']));
+$oidc_other->get('/portal/signin.php');
+$oidc_other->post('/portal/signin.php', ['step' => 'password', 'username' => 'carol', 'password' => 'carol-test-password']);
+$oidc_other->get('/portal/signin.php');
+$oidc_other->post('/portal/signin.php', ['step' => 'code', 'code' => next_code($carolSeed, $carolStep)]);
+$oidc_other->get('/portal/signin.php');
+check('sign-in: a user not allowed on the application gets no ticket', 200 === $oidc_other->status && '' === $oidc_other->location() && str_contains($oidc_other->body, 'may not use Test console'), $oidc_other->status . ' ' . $oidc_other->location() . ' ' . mb_substr(trim(preg_replace('/\s+/', ' ', strip_tags($oidc_other->body))), 0, 400));
+$oidc_audit = (string) file_get_contents(Portal\Config::auditFile());
+check('sign-in audit: who and which application, never passwords, codes or secrets', str_contains($oidc_audit, 'signin.app') && str_contains($oidc_audit, 'not in the users or groups allowed')
+    && !str_contains($oidc_audit, 'alice-test-password') && !str_contains($oidc_audit, 'carol-test-password') && !str_contains($oidc_audit, $oidcSecret) && !str_contains($oidc_audit, $oidc_ticket));
+
 // ---------------------------------------------------------------- stage 4: endpoints, enrolment, agent API
 require __DIR__ . '/AgentSim.php';
 $admin->get('/portal/index.php?r=endpoints');

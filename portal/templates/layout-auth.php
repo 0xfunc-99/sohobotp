@@ -21,7 +21,12 @@
       <img src="assets/brand-icon.png" alt="" width="48" height="48">
       <span><span class="auth-brand-name"><?= e(Portal\Config::brandName()) ?></span><span class="auth-brand-by">by <?= e(Portal\Config::companyName()) ?></span></span>
     </p>
-    <?php if (!empty($selfService)): ?>
+    <?php if (!empty($signIn)): ?>
+    <div class="auth-pitch">
+      <p class="auth-headline">One sign-in for your work applications</p>
+      <p>Your work password and a 6-digit code from your phone. Signed in once, the next application lets you straight in.</p>
+    </div>
+    <?php elseif (!empty($selfService)): ?>
     <div class="auth-pitch">
       <p class="auth-headline">Your sign-in code, in three steps</p>
       <p>From now on, signing in at work asks for your password and a 6-digit code from your phone.</p>
@@ -49,7 +54,7 @@
     <div class="auth-card">
       <p class="card-brand"><img src="assets/brand-icon.png" alt="" width="36" height="36"><span><?= e(Portal\Config::brandName()) ?></span></p>
       <h1><?= e($title ?? '') ?></h1>
-      <p class="auth-product"><?= e(Portal\Config::brandName()) ?> <?= empty($selfService) ? 'management portal' : 'sign-in code set-up' ?></p>
+      <p class="auth-product"><?= e(Portal\Config::brandName()) ?> <?= !empty($signIn) ? 'sign-in' : (empty($selfService) ? 'management portal' : 'sign-in code set-up') ?></p>
       <?php require PORTAL_ROOT . '/templates/partials/flashes.php'; ?>
       <?= $content ?>
     </div>

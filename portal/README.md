@@ -291,6 +291,53 @@ agent itself is built separately (`portal/tasks/codex-agent.md`).
   the CA the agent writes (`portal-ca.pem`), and the shared secret is kept in a key only
   SYSTEM and Administrators can read (docs/endpoints.md, risks 2 and 4).
 
+## Sign-in apps (OpenID Connect provider)
+
+SohobOTP signs people in to web applications that support **OpenID Connect** ("OIDC", "OAuth2 /
+generic"): Grafana, GitLab, Proxmox VE, Portainer, Nextcloud, Jenkins, Harbor, Argo CD, NetBox
+and most self-hosted tools. Page **Sign-in apps** (permissions `websites.view` / `websites.manage`).
+
+1. The application sends the user to `portal/signin.php` (authorization endpoint).
+2. The user types the directory (AD) user name and password, then the SohobOTP code (or a
+   recovery code). Per application, "code only" asks for the user name and code instead.
+3. SohobOTP sends them back with a one-time ticket (authorization code, 60 s, single use). The
+   application swaps it at `portal/oidc.php/token` with its client secret (and PKCE verifier) for a
+   signed **ID token** (RS256) and an access token for `portal/oidc.php/userinfo`.
+
+| Address | |
+|---|---|
+| Issuer / discovery | `https://<portal>/portal/oidc.php` → `/.well-known/openid-configuration` |
+| Authorization | `https://<portal>/portal/signin.php` |
+| Token, user info, keys | `/portal/oidc.php/token`, `/userinfo`, `/jwks` |
+| Sign-out | `https://<portal>/portal/signin.php?action=logout` (`post_logout_redirect_uri` only to registered addresses) |
+
+Scopes `openid profile email groups`; claims `sub`, `preferred_username`, `name`, `email`, `groups`
+(the user's SohobOTP groups from the directory sync), `amr` (`pwd`, `otp`), `auth_time`, `nonce`.
+
+- Each application has a client ID and a client secret (shown once, stored as a SHA-256 hash), its
+  exact return addresses (https; http only for localhost), and who may sign in: everyone, groups or
+  users. A user not allowed gets a "no access" page, never a ticket.
+- **Single sign-on**: signed in once, the next application lets the user in without asking again
+  for the hours set on the page (1-24, default 8), in a `__Host-sohobotp_sso` cookie (SameSite=Lax:
+  it must survive the redirect from the application). An application that needs the password does
+  not accept a code-only sign-in. Sign-out ends it.
+- **Public address**: set it on the page before connecting applications (it is in every ID token).
+- Security: never redirects to an unregistered address (the error is shown on the page), PKCE S256,
+  `state` and `nonce` passed through, the form posts back to the page itself first (CSP
+  `form-action 'self'`), wrong passwords and codes throttled per address and per user, the engine's
+  lockout applies, a disabled user cannot finish a sign-in or swap a ticket. Audit: `signin.*`,
+  `signin_app.*` (who, which application, why refused; never passwords, codes, tickets or secrets).
+- Data: `sign-in-apps.json`, `oidc-key.json` (signing key, private part encrypted with portal.key),
+  `oidc-grants.json` (tickets, access tokens, single sign-on sessions; short-lived).
+- nginx: `portal/oidc.php/...` has its own location (PATH_INFO, like the API); `signin.php` and
+  `oidc.php` are in the portal allowlist.
+- Demo client: `examples/web-login/demo-oidc-app` (checks the ID token signature, issuer,
+  audience and nonce; README in the file header).
+
+**vCenter**: vCenter 8 accepts only its listed identity providers (AD FS, Okta, Microsoft Entra
+ID, PingFederate), not a generic OpenID Connect provider. Protect vCenter with the login gateway
+(Websites, "code only", vCenter keeps its own AD login) or RADIUS where the product supports it.
+
 ## REST API (stage 5)
 
 `https://<portal>/portal/api.php/v1/…` (JSON; `?path=/v1/…` where PATH_INFO is not available),
