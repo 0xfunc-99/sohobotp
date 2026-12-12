@@ -334,9 +334,51 @@ Scopes `openid profile email groups`; claims `sub`, `preferred_username`, `name`
 - Demo client: `examples/web-login/demo-oidc-app` (checks the ID token signature, issuer,
   audience and nonce; README in the file header).
 
-**vCenter**: vCenter 8 accepts only its listed identity providers (AD FS, Okta, Microsoft Entra
-ID, PingFederate), not a generic OpenID Connect provider. Protect vCenter with the login gateway
-(Websites, "code only", vCenter keeps its own AD login) or RADIUS where the product supports it.
+Token requests: `authorization_code`, `refresh_token` (single use, rotated, valid for the
+single sign-on hours; the user must still be enabled and allowed) and, per application,
+`password` (the directory password immediately followed by the 6-digit code; throttled per
+address and per user). Access tokens are RS256 JWTs (`iss`, `aud` = client ID, `sub`, `exp`,
+`scope`, `userName`); the portal keeps only their hash for `/userinfo`.
+
+### vCenter 8.0 Update 3 and later (PingFederate provider type)
+
+**Not supported by Broadcom and not tested against a real vCenter yet.** vCenter has no generic
+OpenID Connect option before VCF 9.1, but its *PingFederate* type is plain OpenID Connect plus
+SCIM. SohobOTP plays that role:
+
+- ID token `sub` = the user's directory id (AD `objectGUID` in hex, as PingFederate sends it;
+  `entryUUID` on OpenLDAP); access token `userName` = `user@domain` (the UPN when it is in the
+  application's domain).
+- vCenter only knows users pushed to it over **SCIM 2.0**: SohobOTP sends the application's
+  allowed users (directory users only) and groups (nested groups too on AD), every hour, after
+  each directory sync and from the **Send users to vCenter now** button (job
+  `signin.scim_push`). Users no longer allowed are set `active: false`, never deleted. Group names
+  are the AD CN; members are vCenter's own SCIM user ids. State: `scim-<app id>.json`.
+
+Steps:
+
+1. Keep `administrator@vsphere.local` working: changing the identity provider moves every AD
+   sign-in to SohobOTP. Try it first with one test user and group.
+2. vCenter → Administration → Single Sign On → Configuration → Identity Provider → *Change
+   identity provider* → **PingFederate**. vCenter shows a **Redirect URI**
+   (`https://<vcenter>/federation/t/CUSTOMER/auth/response/oauth2`).
+3. SohobOTP → Sign-in apps → Add, type **VMware vCenter**: name, the redirect URI from step 2 as
+   return address, the groups allowed, the **domain name** (the AD UPN suffix, e.g.
+   `corp.example.com`). Save: the page shows the client ID and secret once.
+4. In vCenter's wizard: Directory name (any), Domain name (the same as in step 3), Client
+   identifier and Shared secret (step 3), OpenID address
+   `https://<portal>/portal/oidc.php/.well-known/openid-configuration`, and the portal's CA
+   certificate if it is self-signed (download link on the application's page).
+5. vCenter → Identity Provider → User Provisioning → **Generate**: copy the SCIM address
+   (`https://<vcenter>/usergroup/t/CUSTOMER/scim/v2`) and token into the application's page in
+   SohobOTP (the token is stored encrypted, never shown again). If vCenter's certificate is its own
+   VMCA, paste the VMCA certificate (`https://<vcenter>/certs/download.zip`). Then **Send users to
+   vCenter now** and check the job page.
+6. vCenter → Administration → Global Permissions: give the pushed groups (`domain\group`) a role.
+7. Sign in to vCenter: it opens the SohobOTP sign-in page (AD password, then the code).
+
+vCenter asks for the password grant as well (presumably for sign-ins without a browser); with
+SohobOTP the password field then takes the AD password followed by the code.
 
 ## REST API (stage 5)
 

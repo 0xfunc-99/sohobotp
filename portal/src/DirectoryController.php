@@ -145,6 +145,7 @@ final class DirectoryController extends Controller
             'radius.vip_seed'   => 'Symantec VIP migration: users already on SohobOTP',
             'database.migrate'  => 'Move the data to MariaDB / MySQL',
             'endpoints.directory' => 'Endpoint check in Active Directory',
+            'signin.scim_push'  => 'Users and groups sent to vCenter',
             default             => $type,
         };
     }

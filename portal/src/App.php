@@ -125,6 +125,8 @@ final class App
             'sign-in-app'          => $signInApps->app(),
             'sign-in-app-secret'   => $signInApps->secret(),
             'sign-in-app-delete'   => $signInApps->delete(),
+            'sign-in-app-push'     => $signInApps->push(),
+            'sign-in-certificate'  => $signInApps->certificate(),
             'endpoints'             => $endpoints->index(),
             'endpoint'              => $endpoints->endpoint(),
             'endpoint-groups'       => $endpoints->groups(),

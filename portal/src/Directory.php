@@ -432,6 +432,143 @@ final class Directory
      * A bound LDAP connection to Active Directory with the service account.
      * @return array{0: \LDAP\Connection, 1: array}
      */
+    // ------------------------------------------------------------------
+    // Identities for applications that keep their own copy of the users (vCenter over SCIM):
+    // the directory's own unique id (AD objectGUID, LDAP entryUUID), the UPN and the names,
+    // read straight from the directory because the engine does not keep them.
+    // ------------------------------------------------------------------
+
+    /**
+     * One user by DN.
+     * @return array{dn: string, uid: string, guid: string, upn: string, given: string, family: string, display: string, mail: string, enabled: bool}|null
+     */
+    public function identityByDn(string $dn): ?array
+    {
+        [$connection, $settings] = $this->bindServiceAccount();
+        try {
+            $entry = self::readIdentity($connection, $settings, $dn);
+        } finally {
+            @ldap_unbind($connection);
+        }
+        return $entry;
+    }
+
+    /**
+     * Users of several DNs and the members of groups (nested groups too, on Active Directory).
+     * @param list<string> $dns
+     * @param list<string> $groupNames
+     * @return array{users: array<string, array>, groups: list<array{name: string, guid: string, dn: string, members: list<string>}>, missing_groups: list<string>}
+     *         users by lower-case DN; group members as lower-case DNs
+     */
+    public function identities(array $dns, array $groupNames): array
+    {
+        [$connection, $settings] = $this->bindServiceAccount();
+        $ad = in_array($settings['server_type'], [1, 3], true);
+        $users = [];
+        $groups = [];
+        $missing = [];
+        try {
+            foreach ($dns as $dn) {
+                $entry = self::readIdentity($connection, $settings, $dn);
+                if (null !== $entry) {
+                    $users[mb_strtolower($entry['dn'])] = $entry;
+                }
+            }
+            foreach ($groupNames as $name) {
+                $filter = '(&(|(objectClass=group)(objectClass=groupOfNames)(objectClass=groupOfUniqueNames)(objectClass=posixGroup))(cn='
+                    . ldap_escape($name, '', LDAP_ESCAPE_FILTER) . '))';
+                $search = @ldap_search($connection, $settings['base_dn'], $filter, ['cn', 'objectGUID', 'entryUUID', 'member', 'uniqueMember', 'memberUid'], 0, 2);
+                $found = false === $search ? ['count' => 0] : ldap_get_entries($connection, $search);
+                if ((int) $found['count'] < 1) {
+                    $missing[] = $name;
+                    continue;
+                }
+                $group = $found[0];
+                $groupDn = (string) $group['dn'];
+                $members = [];
+                if ($ad) {
+                    // every user in the group, through nested groups too (LDAP_MATCHING_RULE_IN_CHAIN)
+                    $memberFilter = '(&(objectCategory=person)(objectClass=user)(memberOf:1.2.840.113556.1.4.1941:=' . ldap_escape($groupDn, '', LDAP_ESCAPE_FILTER) . '))';
+                    foreach (self::pagedSearch($connection, $settings['base_dn'], $memberFilter, self::IDENTITY_ATTRIBUTES) as $entry) {
+                        $identity = self::identityFromEntry($entry, $settings);
+                        $users[mb_strtolower($identity['dn'])] ??= $identity;
+                        $members[] = mb_strtolower($identity['dn']);
+                    }
+                } else {
+                    foreach (['member', 'uniquemember'] as $attribute) {
+                        for ($i = 0; $i < (int) ($group[$attribute]['count'] ?? 0); $i++) {
+                            $identity = self::readIdentity($connection, $settings, (string) $group[$attribute][$i]);
+                            if (null !== $identity) {
+                                $users[mb_strtolower($identity['dn'])] ??= $identity;
+                                $members[] = mb_strtolower($identity['dn']);
+                            }
+                        }
+                    }
+                }
+                $groups[] = ['name' => (string) ($group['cn'][0] ?? $name), 'guid' => self::entryGuid($group), 'dn' => $groupDn, 'members' => array_values(array_unique($members))];
+            }
+        } finally {
+            @ldap_unbind($connection);
+        }
+        return ['users' => $users, 'groups' => $groups, 'missing_groups' => $missing];
+    }
+
+    private const IDENTITY_ATTRIBUTES = ['sAMAccountName', 'uid', 'cn', 'objectGUID', 'entryUUID', 'userPrincipalName', 'givenName', 'sn', 'displayName', 'mail', 'userAccountControl'];
+
+    private static function readIdentity($connection, array $settings, string $dn): ?array
+    {
+        $read = @ldap_read($connection, $dn, '(objectClass=*)', self::IDENTITY_ATTRIBUTES);
+        if (false === $read) {
+            return null;
+        }
+        $entries = ldap_get_entries($connection, $read);
+        return (int) $entries['count'] > 0 ? self::identityFromEntry($entries[0], $settings) : null;
+    }
+
+    private static function identityFromEntry(array $entry, array $settings): array
+    {
+        $value = static fn (string $name): string => (string) ($entry[strtolower($name)][0] ?? '');
+        $idAttribute = '' !== trim($settings['cn_identifier']) ? trim($settings['cn_identifier'])
+            : (in_array($settings['server_type'], [1, 3], true) ? 'sAMAccountName' : 'uid');
+        $control = (int) $value('userAccountControl');
+        return [
+            'dn' => (string) $entry['dn'], 'uid' => $value($idAttribute) ?: $value('uid') ?: $value('sAMAccountName') ?: $value('cn'),
+            'guid' => self::entryGuid($entry), 'upn' => $value('userPrincipalName'), 'given' => $value('givenName'), 'family' => $value('sn'),
+            'display' => $value('displayName') ?: $value('cn'), 'mail' => $value('mail'), 'enabled' => 0 === ($control & 2),
+        ];
+    }
+
+    /** objectGUID (Active Directory, binary: hex as PingFederate sends it) or entryUUID (OpenLDAP). */
+    private static function entryGuid(array $entry): string
+    {
+        if (isset($entry['objectguid'][0]) && 16 === strlen((string) $entry['objectguid'][0])) {
+            return bin2hex((string) $entry['objectguid'][0]);
+        }
+        return mb_strtolower((string) ($entry['entryuuid'][0] ?? ''));
+    }
+
+    /** @return list<array> every entry, 500 per page (AD returns at most 1000 without paging) */
+    private static function pagedSearch($connection, string $base, string $filter, array $attributes): array
+    {
+        $out = [];
+        $cookie = '';
+        do {
+            $controls = [['oid' => LDAP_CONTROL_PAGEDRESULTS, 'value' => ['size' => 500, 'cookie' => $cookie]]];
+            $search = @ldap_search($connection, $base, $filter, $attributes, 0, 0, 0, LDAP_DEREF_NEVER, $controls);
+            if (false === $search) {
+                throw new ValidationException('The directory refused the search for group members: ' . ldap_error($connection));
+            }
+            $responseControls = [];
+            ldap_parse_result($connection, $search, $code, $matched, $message, $referrals, $responseControls);
+            $entries = ldap_get_entries($connection, $search);
+            for ($i = 0; $i < (int) $entries['count']; $i++) {
+                $out[] = $entries[$i];
+            }
+            $cookie = (string) ($responseControls[LDAP_CONTROL_PAGEDRESULTS]['value']['cookie'] ?? '');
+        } while ('' !== $cookie && count($out) < 100000);
+        return $out;
+    }
+
     private function adConnection(): array
     {
         $settings = $this->settings();

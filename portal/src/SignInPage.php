@@ -188,10 +188,18 @@ final class SignInPage
             $this->render('signin', $this->page($app, 'denied', ['message' => 'You are signed in as ' . $user['user'] . ', but this account may not use ' . $app['name'] . '. Ask your IT team if you need it.']));
             return;
         }
+        try {
+            $identity = $this->apps->identityFor($app, $user['user']);
+        } catch (ValidationException $notInDirectory) {
+            unset($_SESSION['oidc'], $_SESSION['pending']);
+            $this->audit->record('signin.app', 'denied', $user['user'], ['app' => $app['name'], 'reason' => 'no directory identity for this application']);
+            $this->render('signin', $this->page($app, 'denied', ['message' => $notInDirectory->getMessage()]));
+            return;
+        }
         $code = $this->apps->issueCode([
             'client_id' => $app['client_id'], 'redirect_uri' => $req['redirect_uri'], 'user' => $user['user'], 'scope' => $req['scope'],
             'nonce' => $req['nonce'], 'auth_time' => $signedIn['auth_time'], 'amr' => $signedIn['amr'], 'code_challenge' => $req['code_challenge'],
-        ]);
+        ] + $identity);
         unset($_SESSION['oidc'], $_SESSION['pending']);
         $this->audit->record('signin.app', 'success', $user['user'], ['app' => $app['name'], 'single_sign_on' => !isset($req['done'])]);
         $this->toApp($req['redirect_uri'], ['code' => $code, 'state' => $req['state'], 'iss' => $this->apps->issuer()]);

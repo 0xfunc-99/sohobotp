@@ -109,6 +109,21 @@ function tick(): void
         $job = Jobs::enqueue('endpoints.directory', [], 'scheduler');
         log_line('scheduled endpoint AD check ' . (empty($job['already_active']) ? 'queued' : 'skipped (one is already active)'));
     }
+    // vCenter (sign-in apps with SCIM): users and groups sent every hour
+    timed('SCIM push schedule', static function (): void {
+        foreach ((new Portal\SignInApps())->all() as $app) {
+            if ('vcenter' !== ($app['kind'] ?? '') || !$app['enabled'] || empty($app['scim_url']) || empty($app['scim_token'])) {
+                continue;
+            }
+            $last = Portal\ScimPush::lastResult($app['id']);
+            if (null === $last || $last['at'] < time() - 3600) {
+                $job = Jobs::enqueue('signin.scim_push', ['app' => $app['id']], 'scheduler');
+                if (empty($job['already_active'])) {
+                    log_line("scheduled SCIM push for {$app['name']} queued");
+                }
+            }
+        }
+    });
     // user groups change with directory syncs and edits: keep the RADIUS restriction data fresh
     if (timed('RADIUS routing refresh', static fn (): bool => (new Portal\VipMigration())->refreshIfStale(300))) {
         log_line('RADIUS routing file refreshed (user group restrictions)');
@@ -152,6 +167,13 @@ function run_job(array $job, Directory $directory): void
                 });
                 $audit->record('directory.sync', 'succeeded' === $status ? 'success' : ('cancelled' === $status ? 'denied' : 'failure'), '', $summary);
                 (new Portal\VipMigration())->export(); // new or changed users and groups
+                if ($result['ok']) { // vCenter learns about new, changed and disabled users at once
+                    foreach ((new Portal\SignInApps())->all() as $app) {
+                        if ('vcenter' === ($app['kind'] ?? '') && $app['enabled'] && !empty($app['scim_url']) && !empty($app['scim_token'])) {
+                            Jobs::enqueue('signin.scim_push', ['app' => $app['id']], 'directory-sync');
+                        }
+                    }
+                }
                 log_line("sync {$job['id']} $status " . json_encode($summary));
                 break;
 
@@ -210,6 +232,22 @@ function run_job(array $job, Directory $directory): void
                     $audit->record('endpoint.move', 'success', $move['endpoint'], $move + ['by' => 'active-directory', 'job' => $job['id']]);
                 }
                 log_line("endpoint AD check {$job['id']}: " . json_encode(['checked' => $result['checked'], 'found' => $result['found'], 'approved' => count($result['approved']), 'moved' => count($result['moved'])]));
+                break;
+
+            case 'signin.scim_push':
+                $apps = new Portal\SignInApps();
+                $app = $apps->get((string) ($job['params']['app'] ?? ''));
+                if (null === $app) {
+                    Jobs::finish($job['id'], 'failed', null, 'This sign-in app does not exist any more.');
+                    break;
+                }
+                $result = (new Portal\ScimPush($app, $apps))->run(static fn (string $step) => Jobs::progress($job['id'], $step));
+                Jobs::finish($job['id'], $result['ok'] ? 'succeeded' : 'failed', $result + ['app' => $app['id'], 'app_name' => $app['name']],
+                    $result['ok'] ? null : 'vCenter refused some users or groups. See the messages below.');
+                $audit->record('signin_app.scim_push', $result['ok'] ? 'success' : 'failure', $app['name'], [
+                    'created' => $result['created'], 'updated' => $result['updated'], 'disabled' => $result['disabled'], 'groups' => $result['groups'],
+                    'errors' => count($result['errors']), 'job' => $job['id']]);
+                log_line("SCIM push {$job['id']} for {$app['name']}: " . json_encode(array_intersect_key($result, array_flip(['created', 'updated', 'disabled', 'groups']))));
                 break;
 
             default:

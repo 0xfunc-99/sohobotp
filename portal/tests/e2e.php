@@ -930,6 +930,130 @@ $oidc_audit = (string) file_get_contents(Portal\Config::auditFile());
 check('sign-in audit: who and which application, never passwords, codes or secrets', str_contains($oidc_audit, 'signin.app') && str_contains($oidc_audit, 'not in the users or groups allowed')
     && !str_contains($oidc_audit, 'alice-test-password') && !str_contains($oidc_audit, 'carol-test-password') && !str_contains($oidc_audit, $oidcSecret) && !str_contains($oidc_audit, $oidc_ticket));
 
+// ---------------------------------------------------------------- sign-in apps: vCenter (PingFederate type, SCIM push)
+$scimState = sys_get_temp_dir() . '/fake-scim-' . bin2hex(random_bytes(4)) . '.json';
+file_put_contents($scimState, json_encode(['Users' => [], 'Groups' => ['scim-g0' => ['id' => 'scim-g0', 'displayName' => 'mfa-users', 'members' => []]], 'log' => [], 'next' => 1]));
+$scimServer = proc_open([PHP_BINARY, '-S', '127.0.0.1:8099', __DIR__ . '/fake-scim.php'], [0 => ['pipe', 'r'], 1 => ['file', '/dev/null', 'a'], 2 => ['file', '/dev/null', 'a']], $scimPipes, null, ['FAKE_SCIM_STATE' => $scimState] + getenv());
+usleep(500_000);
+$scim = static fn (): array => json_decode((string) file_get_contents($scimState), true) ?: [];
+$vcForm = ['kind' => 'vcenter', 'name' => 'vCenter lab', 'redirect_uris' => 'https://vc.example.test/federation/t/CUSTOMER/auth/response/oauth2',
+    'groups' => 'mfa-users', 'users' => '', 'domain' => 'example.test', 'scim_url' => 'http://127.0.0.1:8099/usergroup/t/CUSTOMER/scim/v2',
+    'scim_token' => 'scim-test-token-123', 'password_grant' => '1', 'enabled' => '1'];
+$admin->get('/portal/index.php?r=sign-in-app');
+$admin->post('/portal/index.php?r=sign-in-app', ['domain' => 'not a domain'] + $vcForm);
+check('vCenter app: a wrong domain name refused', str_contains($admin->body, 'Domain Name'));
+$admin->post('/portal/index.php?r=sign-in-app', $vcForm);
+preg_match('/<p class="secret"><code>([A-Za-z0-9_-]+)<\/code>/', $admin->body, $m);
+$vcSecret = $m[1] ?? '';
+preg_match('/<code>(sohob-[0-9a-f]+)<\/code>/', $admin->body, $m);
+$vcClient = $m[1] ?? '';
+$vcApp = (new Portal\SignInApps())->byClientId($vcClient) ?? [];
+check('vCenter app added, with the vCenter instructions', '' !== $vcSecret && 'vcenter' === ($vcApp['kind'] ?? '')
+    && str_contains($admin->body, 'PingFederate') && str_contains($admin->body, '/.well-known/openid-configuration'), substr(strip_tags($admin->body), 0, 400));
+check('SCIM token stored encrypted, never in the audit trail', !str_contains((string) file_get_contents(Portal\Config::dataDir() . '/sign-in-apps.json'), 'scim-test-token-123')
+    && !str_contains((string) file_get_contents(Portal\Config::auditFile()), 'scim-test-token-123'));
+$admin->get('/portal/index.php?r=sign-in-app&id=' . ($vcApp['id'] ?? ''));
+check('SCIM token not shown on the page', 200 === $admin->status && !str_contains($admin->body, 'scim-test-token-123') && str_contains($admin->body, 'Send users to vCenter now'));
+$admin->post('/portal/index.php?r=sign-in-app-push', ['id' => $vcApp['id'] ?? '']);
+$pushJob = job_id($admin);
+check('SCIM push finished in the worker', 'succeeded' === wait_job($admin, $pushJob), $pushJob);
+$state = $scim();
+$scimUsers = [];
+foreach ($state['Users'] ?? [] as $u) {
+    $scimUsers[$u['userName']] = $u;
+}
+$scimGroup = $state['Groups']['scim-g0'] ?? [];
+check('SCIM: the group members sent as users (user@domain, directory id as externalId)', isset($scimUsers['alice@example.test'], $scimUsers['bob@example.test'], $scimUsers['carol@example.test'])
+    && 1 === preg_match('/^[0-9a-f-]{36}$/', (string) ($scimUsers['alice@example.test']['externalId'] ?? '')) && true === ($scimUsers['alice@example.test']['active'] ?? null)
+    && 'alice@example.test' === ($scimUsers['alice@example.test']['emails'][0]['value'] ?? ''), json_encode(array_keys($scimUsers)));
+$memberIds = array_column($scimGroup['members'] ?? [], 'value');
+sort($memberIds);
+$expected = [$scimUsers['alice@example.test']['id'] ?? 'x', $scimUsers['bob@example.test']['id'] ?? 'x', $scimUsers['carol@example.test']['id'] ?? 'x'];
+sort($expected);
+check('SCIM: the existing group found by name and updated with the members\' SCIM ids', $expected === $memberIds && 1 === count($state['Groups'] ?? []), json_encode($scimGroup));
+check('SCIM: every request carries the token', [] !== ($state['log'] ?? []) && [] === array_filter($state['log'], static fn (array $r): bool => 'Bearer scim-test-token-123' !== $r['auth']));
+$aliceGuid = (string) ($scimUsers['alice@example.test']['externalId'] ?? '');
+$admin->get('/portal/index.php?r=sign-in-app&id=' . ($vcApp['id'] ?? ''));
+$admin->post('/portal/index.php?r=sign-in-app-push', ['id' => $vcApp['id'] ?? '']);
+wait_job($admin, job_id($admin));
+$last = Portal\ScimPush::lastResult($vcApp['id'] ?? '') ?? [];
+check('SCIM: a second push updates, creates nobody twice', 0 === ($last['created'] ?? -1) && 3 === ($last['updated'] ?? 0) && 3 === count($scim()['Users'] ?? []), json_encode($last));
+
+$admin->get('/portal/index.php?r=sign-in-app&id=' . ($vcApp['id'] ?? ''));
+$admin->post('/portal/index.php?r=sign-in-app&id=' . ($vcApp['id'] ?? ''), ['groups' => '', 'users' => 'alice', 'scim_token' => ''] + $vcForm);
+$vcApp = (new Portal\SignInApps())->byClientId($vcClient) ?? [];
+check('saving without a new SCIM token keeps the old one', '' !== (string) ($vcApp['scim_token'] ?? '') && ['alice'] === ($vcApp['users'] ?? null));
+$admin->get('/portal/index.php?r=sign-in-app&id=' . ($vcApp['id'] ?? ''));
+$admin->post('/portal/index.php?r=sign-in-app-push', ['id' => $vcApp['id'] ?? '']);
+check('SCIM push after narrowing the users', 'succeeded' === wait_job($admin, job_id($admin)));
+$active = [];
+foreach ($scim()['Users'] ?? [] as $u) {
+    $active[$u['userName']] = $u['active'] ?? null;
+}
+check('SCIM: users no longer allowed are disabled in vCenter, not deleted', ['alice@example.test' => true, 'bob@example.test' => false, 'carol@example.test' => false] === array_intersect_key($active, ['alice@example.test' => 1, 'bob@example.test' => 1, 'carol@example.test' => 1]), json_encode($active));
+
+// sign-in through the browser: sub = directory id, userName = user@domain, access token is a JWT
+$vcUser = new Browser($base);
+$vcUser->get('/portal/signin.php?' . http_build_query(['response_type' => 'code', 'client_id' => $vcClient, 'redirect_uri' => $vcForm['redirect_uris'], 'scope' => 'openid profile email', 'state' => 'vc-1', 'nonce' => 'vn']));
+$vcUser->get('/portal/signin.php');
+$vcUser->post('/portal/signin.php', ['step' => 'password', 'username' => 'alice', 'password' => 'alice-test-password']);
+$vcUser->get('/portal/signin.php');
+$vcUser->post('/portal/signin.php', ['step' => 'code', 'code' => next_code($aliceSecret, $aliceStep)]);
+$vcUser->get('/portal/signin.php');
+parse_str((string) parse_url($vcUser->location(), PHP_URL_QUERY), $vcBack);
+check('vCenter sign-in: back to vCenter with a ticket', 302 === $vcUser->status && 'vc-1' === ($vcBack['state'] ?? '') && '' !== ($vcBack['code'] ?? ''), $vcUser->location() . ' ' . substr(strip_tags($vcUser->body), 0, 300));
+$vcToken = static function (array $form) use ($base, $vcClient, $vcSecret): array {
+    $b = new Browser($base);
+    $b->raw('POST', '/portal/oidc.php/token', http_build_query($form), ['Content-Type' => 'application/x-www-form-urlencoded',
+        'Authorization' => 'Basic ' . base64_encode(rawurlencode($vcClient) . ':' . rawurlencode($vcSecret))]);
+    return [$b->status, json_decode($b->body, true) ?: []];
+};
+$jwt = static function (string $token) use ($oidc_key): ?array {
+    [$h, $p, $s] = array_pad(explode('.', $token), 3, '');
+    if (1 !== openssl_verify("$h.$p", (string) base64_decode(strtr($s, '-_', '+/')), (string) ($oidc_key['public'] ?? ''), OPENSSL_ALGO_SHA256)) {
+        return null;
+    }
+    return json_decode((string) base64_decode(strtr($p, '-_', '+/')), true);
+};
+[$st, $reply] = $vcToken(['grant_type' => 'authorization_code', 'code' => (string) ($vcBack['code'] ?? ''), 'redirect_uri' => $vcForm['redirect_uris']]);
+$idClaims = $jwt((string) ($reply['id_token'] ?? '')) ?? [];
+$atClaims = $jwt((string) ($reply['access_token'] ?? '')) ?? [];
+check('vCenter ID token: sub = the directory id sent over SCIM, user@domain', 200 === $st && '' !== $aliceGuid && $aliceGuid === ($idClaims['sub'] ?? '') && 'alice@example.test' === ($idClaims['userName'] ?? ''), json_encode($idClaims));
+check('vCenter access token: signed JWT with aud, iss, exp, userName', $vcClient === ($atClaims['aud'] ?? '') && ($oidc_discovery['issuer'] ?? '') === ($atClaims['iss'] ?? '')
+    && 'alice@example.test' === ($atClaims['userName'] ?? '') && ($atClaims['exp'] ?? 0) > time() && $aliceGuid === ($atClaims['sub'] ?? ''), json_encode($atClaims));
+$oidc_info->get('/portal/oidc.php/userinfo', ['Authorization' => 'Bearer ' . ($reply['access_token'] ?? '')]);
+check('userinfo accepts the JWT access token', 200 === $oidc_info->status && $aliceGuid === (json_decode($oidc_info->body, true)['sub'] ?? ''), $oidc_info->body);
+$refresh = (string) ($reply['refresh_token'] ?? '');
+[$st, $again] = $vcToken(['grant_type' => 'refresh_token', 'refresh_token' => $refresh]);
+check('refresh token gives new tokens', 200 === $st && $aliceGuid === (($jwt((string) ($again['access_token'] ?? '')) ?? [])['sub'] ?? '') && '' !== ($again['refresh_token'] ?? '') && $refresh !== ($again['refresh_token'] ?? ''), json_encode($again));
+[$st, $reply] = $vcToken(['grant_type' => 'refresh_token', 'refresh_token' => $refresh]);
+check('a refresh token works only once', 400 === $st && 'invalid_grant' === ($reply['error'] ?? ''));
+[$st, $reply] = $oidc_exchange(['grant_type' => 'refresh_token', 'refresh_token' => (string) ($again['refresh_token'] ?? '')], $oidcSecret);
+check('another application cannot use the refresh token', 400 === $st && 'invalid_grant' === ($reply['error'] ?? ''));
+
+// password grant: password immediately followed by the code
+[$st, $reply] = $vcToken(['grant_type' => 'password', 'username' => 'alice@example.test', 'password' => 'alice-test-password', 'scope' => 'openid']);
+check('password grant without a code refused', 400 === $st && 'invalid_grant' === ($reply['error'] ?? ''));
+[$st, $reply] = $vcToken(['grant_type' => 'password', 'username' => 'alice@example.test', 'password' => 'wrong-password' . next_code($aliceSecret, $aliceStep), 'scope' => 'openid']);
+check('password grant with a wrong password refused', 400 === $st && 'invalid_grant' === ($reply['error'] ?? ''), json_encode($reply));
+[$st, $reply] = $vcToken(['grant_type' => 'password', 'username' => 'alice@example.test', 'password' => 'alice-test-password' . next_code($aliceSecret, $aliceStep), 'scope' => 'openid profile']);
+check('password grant: password + code give vCenter tokens', 200 === $st && $aliceGuid === (($jwt((string) ($reply['id_token'] ?? '')) ?? [])['sub'] ?? '') && '' !== ($reply['refresh_token'] ?? ''), json_encode($reply));
+[$st, $reply] = $vcToken(['grant_type' => 'password', 'username' => 'carol', 'password' => 'carol-test-password' . next_code($carolSeed, $carolStep), 'scope' => 'openid']);
+check('password grant: a user not allowed on the application refused', 400 === $st && 'invalid_grant' === ($reply['error'] ?? ''), json_encode($reply));
+[$st, $reply] = $oidc_exchange(['grant_type' => 'password', 'username' => 'alice', 'password' => 'alice-test-password000000'], $oidcSecret);
+check('password grant refused for an application without it', 400 === $st && 'unauthorized_client' === ($reply['error'] ?? ''));
+$vcAudit = (string) file_get_contents(Portal\Config::auditFile());
+check('vCenter audit: pushes and token requests recorded, no passwords, tokens or secrets', str_contains($vcAudit, 'signin_app.scim_push') && str_contains($vcAudit, '"grant":"password"')
+    && !str_contains($vcAudit, 'alice-test-password') && !str_contains($vcAudit, 'scim-test-token-123') && !str_contains($vcAudit, $vcSecret) && !str_contains($vcAudit, $refresh));
+$admin->get('/portal/index.php?r=sign-in-certificate');
+check('portal certificate download answers (404 when there is none, as here)', in_array($admin->status, [200, 404], true));
+// stop pushing to the fake server: the worker would retry every hour
+$admin->get('/portal/index.php?r=sign-in-app&id=' . ($vcApp['id'] ?? ''));
+$admin->post('/portal/index.php?r=sign-in-app-delete', ['id' => $vcApp['id'] ?? '']);
+proc_terminate($scimServer);
+@unlink($scimState);
+
+
 // ---------------------------------------------------------------- stage 4: endpoints, enrolment, agent API
 require __DIR__ . '/AgentSim.php';
 $admin->get('/portal/index.php?r=endpoints');

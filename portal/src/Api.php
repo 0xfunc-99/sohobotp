@@ -320,7 +320,7 @@ final class Api
     /**
      * @return array{0: string, 1: string} result and, when refused, why (for the audit trail only)
      */
-    private static function passwordAndCode(string $user, string $password, string $code): array
+    public static function passwordAndCode(string $user, string $password, string $code): array
     {
         $engine = MultiotpService::get();
         $engine->SetUser($user);

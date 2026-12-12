@@ -102,6 +102,16 @@
     Everyone else is forwarded to Symantec VIP on server groups with forwarding on. <a href="<?= e(route('radius-vip')) ?>">Symantec VIP migration</a></p>
 <?php endif; ?>
 
+<?php if ('signin.scim_push' === $job['type'] && is_array($r) && isset($r['created'])): ?>
+  <section class="cards">
+    <div class="card"><span class="card-label">Users created</span><span class="card-value"><?= (int) $r['created'] ?></span></div>
+    <div class="card"><span class="card-label">Users updated</span><span class="card-value"><?= (int) $r['updated'] ?></span></div>
+    <div class="card<?= $r['disabled'] > 0 ? ' card-warning' : '' ?>"><span class="card-label">Users disabled</span><span class="card-value"><?= (int) $r['disabled'] ?></span></div>
+    <div class="card"><span class="card-label">Groups</span><span class="card-value"><?= (int) $r['groups'] ?></span></div>
+  </section>
+  <p><a href="<?= e(route('sign-in-app', ['id' => (string) ($r['app'] ?? '')])) ?>"><?= e((string) ($r['app_name'] ?? 'The application')) ?></a></p>
+<?php endif; ?>
+
 <?php if (is_array($r) && !empty($r['log'])): ?>
   <h2>Engine messages</h2>
   <pre class="log"><?= e(implode("\n", $r['log'])) ?></pre>
