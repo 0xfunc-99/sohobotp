@@ -44,6 +44,12 @@ Other commands: `list`, `reset-password`, `reset-mfa`, `unlock`, `enable`, `disa
 (all with `--username=`), and `verify-audit`. Use them to recover when no super
 administrator can sign in. Every command is written to the audit trail as `cli:<system user>`.
 
+## Updating (Docker)
+
+Everything the portal stores is in the container's volumes, so an update is: back up, build the
+new image, start a new container on the same volumes, keep the old one stopped until the new one
+works. Step by step, with rollback: [docs/docker-update.md](../docs/docker-update.md).
+
 ## Roles
 
 | Role | Can do |

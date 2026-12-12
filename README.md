@@ -20,6 +20,8 @@ PATH/TO/FREERADIUS/LOG/VOLUME:/var/log/freeradius
 
 **A Dockerfile is included in the distribution ZIP file**
 
+**Updating a SohobOTP Docker container to a newer version** (keeps users, tokens and settings): see [docs/docker-update.md](docs/docker-update.md).
+
 The **multiotp/multiotp-open-source** docker is working on Synology devices !  
 
 If you want to regularly synchronize AD/LDAP users with multiOTP on a Synology,
