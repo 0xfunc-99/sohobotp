@@ -384,6 +384,8 @@ label.choice strong { color: var(--text-strong); }
 .filters { padding: var(--space-4); background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); }
 .filters input, .filters select { width: 11rem; }
 .panel .filters { background: var(--surface-sunken); }
+.activity-table .activity-text { min-width: 15rem; }
+.activity-table th, .activity-table td { padding-left: .7rem; padding-right: .7rem; }
 
 /* 8. Alerts and status ------------------------------------------------------------------- */
 .alert {

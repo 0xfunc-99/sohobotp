@@ -62,6 +62,8 @@ final class AgentApi
                     Audit::default()->record('endpoint.enroll', 'success', $endpoint['inventory']['hostname'] ?? '', [
                         'endpoint' => $result['endpoint_id'], 'os' => $endpoint['os'], 'group' => $endpoint['group_id'], 'token' => $endpoint['token_id'],
                     ]);
+                    $policy = (string) ($endpoints->group($endpoint['group_id'])['name'] ?? '?');
+                    AgentLog::add($result['endpoint_id'], [AgentLog::line('portal', 'ok', 'Enrolled with the policy "' . $policy . '"' . ('pending' === $endpoint['status'] ? '; waiting for approval' : ''), false)], $ip);
                     self::respond(200, $result);
                     // no break: respond() exits
                 case 'checkin':
@@ -72,6 +74,7 @@ final class AgentApi
                 case 'release':
                     $id = $endpoints->authenticate(self::headers(), 'POST', (string) ($_SERVER['REQUEST_URI'] ?? ''), $body);
                     $file = $endpoints->releaseFile($id, $request);
+                    AgentLog::add($id, [AgentLog::line('software', 'info', 'Agent ' . (string) $request['version'] . ' downloaded')], $ip);
                     header('Content-Type: application/octet-stream');
                     header('Content-Length: ' . filesize($file));
                     readfile($file);
@@ -80,6 +83,7 @@ final class AgentApi
                     // SohobOTP Sign-in / Visual C++ runtime the agent installs (the policy names them)
                     $id = $endpoints->authenticate(self::headers(), 'POST', (string) ($_SERVER['REQUEST_URI'] ?? ''), $body);
                     $file = $endpoints->packageFile($id, $request);
+                    AgentLog::add($id, [AgentLog::line('software', 'info', ('signin' === $request['kind'] ? 'SohobOTP Sign-in' : 'Visual C++ runtime') . ' installer downloaded')], $ip);
                     header('Content-Type: application/octet-stream');
                     header('Content-Length: ' . filesize($file));
                     readfile($file);
@@ -97,11 +101,30 @@ final class AgentApi
             if ($counted) {
                 $throttle->fail($ip);
             }
+            if (405 !== $error->status) { // not a browser that opened the address
+                self::logRefusal($error, $ip);
+            }
             self::respond($error->status, ['error' => $error->errorCode, 'message' => $error->getMessage()]);
         } catch (\Throwable $error) {
             error_log('multiOTP portal agent API: ' . $error);
             self::respond(500, ['error' => 'server_error', 'message' => 'The request could not be completed.']);
         }
+    }
+
+    /** On the computer's own log when the portal knows it, else with the unknown computers. */
+    private static function logRefusal(AgentError $error, string $ip): void
+    {
+        $id = (string) ($_SERVER['HTTP_X_AGENT_ID'] ?? '');
+        $id = preg_match('/^[0-9a-f]{20}$/', $id) ? $id : '';
+        $endpoints = new Endpoints();
+        $known = '' !== $id && null !== $endpoints->endpoint($id);
+        $text = $error->getMessage();
+        if (!$known && '' !== $id) {
+            $text = $endpoints->wasDeleted($id)
+                ? "Computer $id was deleted in the portal, but its agent is still installed"
+                : "Unknown computer $id: $text";
+        }
+        AgentLog::add($known ? $id : AgentLog::UNKNOWN, [AgentLog::line('refused', 'problem', $text)], $ip);
     }
 
     /** @return array<string, string> the X-Agent-* headers, lower-case names */

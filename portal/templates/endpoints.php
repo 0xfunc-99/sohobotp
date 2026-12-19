@@ -2,21 +2,21 @@
 <?php $healthLabel = ['online' => 'Online', 'offline' => 'Offline', 'never' => 'Never checked in', 'pending' => 'Waiting for approval', 'disabled' => 'Disabled']; ?>
 <?php $healthClass = ['online' => 'success', 'offline' => 'failure', 'never' => 'info', 'pending' => 'info', 'disabled' => 'denied']; ?>
 <section class="cards" aria-label="Endpoint status">
-  <div class="card"><span class="card-label">Computers</span><span class="card-value"><?= (int) $total ?></span></div>
-  <div class="card"><span class="card-label">Online</span><span class="card-value"><?= (int) $counts['online'] ?></span></div>
-  <div class="card<?= $counts['offline'] > 0 ? ' card-warning' : '' ?>"><span class="card-label">Offline</span><span class="card-value"><?= (int) $counts['offline'] ?></span></div>
+  <a class="card card-link" href="<?= e(route('endpoints')) ?>"><span class="card-label">Computers</span><span class="card-value"><?= (int) $total ?></span></a>
+  <a class="card card-link" href="<?= e(route('endpoints', ['health' => 'online'])) ?>"><span class="card-label">Online</span><span class="card-value"><?= (int) $counts['online'] ?></span></a>
+  <a class="card card-link<?= $counts['offline'] > 0 ? ' card-warning' : '' ?>" href="<?= e(route('endpoints', ['health' => 'offline'])) ?>"><span class="card-label">Offline</span><span class="card-value"><?= (int) $counts['offline'] ?></span></a>
   <a class="card card-link<?= $counts['pending'] > 0 ? ' card-warning' : '' ?>" href="<?= e(route('endpoints', ['health' => 'pending'])) ?>"><span class="card-label">Waiting for approval</span><span class="card-value"><?= (int) $counts['pending'] ?></span></a>
-  <div class="card<?= $counts['attention'] > 0 ? ' card-warning' : '' ?>"><span class="card-label">Need attention</span><span class="card-value"><?= (int) $counts['attention'] ?></span></div>
+  <a class="card card-link<?= $counts['attention'] > 0 ? ' card-warning' : '' ?>" href="<?= e(route('endpoints', ['health' => 'attention'])) ?>"><span class="card-label">Need attention</span><span class="card-value"><?= (int) $counts['attention'] ?></span></a>
 </section>
 
 <section class="panel">
   <div class="toolbar">
     <h2>Computers</h2>
     <input type="search" class="search" placeholder="Search endpoints" data-filter-table="endpoints-table" aria-label="Search endpoints">
-    <a class="button" href="<?= e(route('endpoint-groups')) ?>">Computer policies</a><?php if ($canManage): ?> <a class="button" href="<?= e(route('endpoint-enrol')) ?>">Enrolment tokens</a> <a class="button" href="<?= e(route('signin-packages')) ?>">Windows sign-in installers</a><?php endif; ?>
+    <a class="button" href="<?= e(route('endpoint-groups')) ?>">Computer policies</a> <a class="button" href="<?= e(route('endpoint-log')) ?>">Activity log</a><?php if ($canManage): ?> <a class="button" href="<?= e(route('endpoint-enrol')) ?>">Enrolment tokens</a> <a class="button" href="<?= e(route('signin-packages')) ?>">Windows sign-in installers</a><?php endif; ?>
     <?php if ($canManage): ?><a class="button-primary" href="<?= e(route('agent-download')) ?>">+ Add a computer</a><?php endif; ?>
   </div>
-  <form method="get" action="index.php" class="filters">
+  <form method="get" action="index.php" class="filters" data-auto-submit>
     <input type="hidden" name="r" value="endpoints">
     <label>Group
       <select name="group">
@@ -30,7 +30,8 @@
         <?php foreach ($healthLabel + ['attention' => 'Needs attention'] as $value => $label): ?><option value="<?= e($value) ?>"<?= $healthFilter === $value ? ' selected' : '' ?>><?= e($label) ?></option><?php endforeach; ?>
       </select>
     </label>
-    <button type="submit" class="button-small">Filter</button>
+    <noscript><button type="submit" class="button-small">Filter</button></noscript>
+    <?php if ('' !== $groupFilter . $healthFilter): ?><a href="<?= e(route('endpoints')) ?>" class="button-link">Clear</a><?php endif; ?>
   </form>
   <div class="table-wrap">
     <table class="table" id="endpoints-table">

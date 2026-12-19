@@ -187,6 +187,11 @@
       });
     });
 
+    // Filter forms apply as soon as a list is changed (without scripts: their button)
+    document.querySelectorAll('form[data-auto-submit] select').forEach((select) => {
+      select.addEventListener('change', () => select.form.requestSubmit());
+    });
+
     // Instant filtering of table rows: <input data-filter-table="table-id">
     document.querySelectorAll('input[data-filter-table]').forEach((input) => {
       const table = document.getElementById(input.dataset.filterTable);

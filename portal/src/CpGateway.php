@@ -47,6 +47,12 @@ final class CpGateway
             if (null === $endpoint && !$endpoints->wasDeleted($id)) {
                 $throttle->fail($ip);
             }
+            AgentLog::add(null !== $endpoint ? $id : AgentLog::UNKNOWN, [AgentLog::line('refused', 'problem', match (true) {
+                null === $endpoint => 'Windows sign-in request from ' . ($endpoints->wasDeleted($id) ? "computer $id, which was deleted in the portal" : 'a computer the portal does not know'),
+                'pending' === $endpoint['status'] => 'Windows sign-in refused: the computer waits for approval',
+                'disabled' === $endpoint['status'] => 'Windows sign-in refused: the computer is disabled',
+                default => 'Windows sign-in refused: not a Windows computer',
+            })], $ip);
             self::refuse(403, 'Unknown or inactive endpoint.');
         }
         if (Endpoints::isLost($endpoint)) {
@@ -58,6 +64,7 @@ final class CpGateway
                 self::refuse(403, 'This computer is reported lost or stolen.');
             }
             $endpoints->lostAttempt($id, mb_substr($user, 0, 120), $ip);
+            AgentLog::add($id, [AgentLog::line('signin', 'problem', mb_substr($user, 0, 120) . ': refused, the computer is marked lost or stolen')], $ip);
             $refusal = strlen($data) > 65536 ? null : self::lostRefusal($data, $endpoints->cpSecret($id));
             if (null === $refusal) {
                 self::refuse(403, 'This computer is reported lost or stolen.');
@@ -91,8 +98,40 @@ final class CpGateway
             $engine->SetAttributesToEncrypt(rtrim((string) $engine->GetAttributesToEncrypt(), '*') . '*' . implode('*', self::PRIVATE_ATTRIBUTES) . '*');
         }
         $endpoints->touchCp($id, $ip);
+        ob_start();
         $engine->XmlServer($data); // sends its own headers and the XML answer
+        $answer = (string) ob_get_contents();
+        ob_end_flush();
+        if (null !== ($line = self::logLine($data, $answer))) {
+            AgentLog::add($id, [$line], $ip);
+        }
         exit;
+    }
+
+    /** Activity log line for a code check (never the code); null for the other requests. */
+    public static function logLine(string $data, string $answer): ?array
+    {
+        if (!preg_match('#<CheckUserToken[\s>]#i', $data) || !preg_match('#<UserId>([^<]{1,255})</UserId>#', $data, $u)) {
+            return null;
+        }
+        $user = mb_substr(html_entity_decode($u[1], ENT_QUOTES | ENT_XML1, 'UTF-8'), 0, 120);
+        if (!preg_match('#<ErrorCode>(\d+)</ErrorCode>#', $answer, $m)) {
+            return AgentLog::line('signin', 'problem', "$user: the portal gave no answer", false);
+        }
+        if (0 === (int) $m[1]) {
+            return AgentLog::line('signin', 'ok', "$user: code accepted", false);
+        }
+        $why = match ((int) $m[1]) {
+            21 => 'not a SohobOTP user',
+            24 => 'user locked (too many wrong codes)',
+            25 => 'too many wrong codes, try again in a few minutes',
+            26 => 'this code was already used',
+            self::LOST_ERROR => 'user disabled',
+            70 => 'the computer\'s secret does not match the portal\'s',
+            99 => 'wrong or missing code',
+            default => preg_match('#<ErrorDescription>(?:ERROR: |INFO: )?([^<]{1,200})</ErrorDescription>#', $answer, $d) ? html_entity_decode($d[1], ENT_QUOTES | ENT_XML1, 'UTF-8') : 'error ' . $m[1],
+        };
+        return AgentLog::line('signin', 'problem', "$user: refused, $why", false);
     }
 
     /**

@@ -134,6 +134,7 @@ final class App
             'endpoint-group-delete' => $endpoints->groupDelete(),
             'endpoint-rules'        => $endpoints->rules(),
             'endpoint-enrol'        => $endpoints->enrol(),
+            'endpoint-log'          => $endpoints->activity(),
             'agent-download'        => $endpoints->agentDownload(),
             'gpo-kit'               => $endpoints->gpoKit(),
             'signin-packages'       => $endpoints->signinPackages(),

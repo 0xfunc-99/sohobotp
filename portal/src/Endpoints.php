@@ -568,6 +568,7 @@ final class Endpoints
             return $data;
         });
         $this->syncRadiusClients(fn (array $e): bool => $e['id'] === $id);
+        AgentLog::add($id, [AgentLog::line('portal', 'info', $active ? 'Enabled' : 'Disabled: its requests are refused from now on', false)]);
         return self::public($endpoint);
     }
 
@@ -679,6 +680,7 @@ final class Endpoints
             return $data;
         });
         $this->syncRadiusClients(fn (array $e): bool => $e['id'] === $id);
+        AgentLog::add($id, [AgentLog::line('portal', 'info', 'Moved to the policy "' . ($this->group($groupId)['name'] ?? '?') . '"; it gets the settings at its next check-in', false)]);
         return self::public($endpoint);
     }
 
@@ -705,6 +707,7 @@ final class Endpoints
             return $data;
         });
         $this->syncRadiusClients(fn (array $e): bool => $e['id'] === $id);
+        AgentLog::add($id, [AgentLog::line('portal', 'ok', 'Approved; it gets its settings at its next check-in', false)]);
         return self::public($endpoint);
     }
 
@@ -943,6 +946,7 @@ final class Endpoints
         });
         @unlink(self::dir() . "/$id.json");
         @unlink(self::dir() . "/$id.json.lock");
+        AgentLog::forget($id);
         if ('' !== ($endpoint['radius_client_id'] ?? '')) {
             $this->removeRadiusClient($endpoint);
             $this->retryRadiusErrors();
@@ -1152,6 +1156,7 @@ final class Endpoints
                 $data['last_seen'] = time();
                 $data['last_ip'] = $ip;
             });
+            AgentLog::add($id, [AgentLog::line('checkin', 'problem', 'Checked in, but it waits for approval: no settings were sent')], $ip, (int) ($group['policy']['checkin_interval'] ?? 60));
             return ['checkin_interval' => (int) ($group['policy']['checkin_interval'] ?? 60), 'state' => 'pending', 'config' => null, 'update' => null];
         }
         $events = self::events($request['events'] ?? null);
@@ -1167,8 +1172,10 @@ final class Endpoints
         }
 
         $fresh = [];
-        $record = self::endpointStore($id)->update(static function (array &$data) use ($inventory, $appliedVersion, $appliedStatus, $applied, $ip, $fingerprint, $error, $events, &$fresh): array {
+        $before = ['applied' => [], 'inventory' => []];
+        $record = self::endpointStore($id)->update(static function (array &$data) use ($inventory, $appliedVersion, $appliedStatus, $applied, $ip, $fingerprint, $error, $events, &$fresh, &$before): array {
             $now = time();
+            $before = ['applied' => $data['applied'] ?? [], 'inventory' => $data['inventory'] ?? []];
             // events of a protected agent: each id once (the agent repeats them until a check-in succeeds)
             $known = array_flip(array_column($data['alerts'] ?? [], 'id'));
             foreach ($events as $event) {
@@ -1221,12 +1228,49 @@ final class Endpoints
         if (null !== $policy && $appliedVersion < $record['config']['version']) {
             $config = $this->envelope($record, $policy, $secrets);
         }
+        $interval = (int) ($group['policy']['checkin_interval'] ?? 60);
+        $update = self::updateOffer($record, $group);
+        AgentLog::add($id, self::checkinLines($before, $record, $fresh, null !== $config, $update), $ip, $interval);
         return [
-            'checkin_interval' => (int) ($group['policy']['checkin_interval'] ?? 60),
+            'checkin_interval' => $interval,
             'state' => 'active',
             'config' => $config,
-            'update' => self::updateOffer($record, $group),
+            'update' => $update,
         ];
+    }
+
+    /** Activity log lines for one check-in: what changed since the one before, and the answer. */
+    private static function checkinLines(array $before, array $record, array $events, bool $configSent, ?array $update): array
+    {
+        $lines = [AgentLog::line('checkin', 'ok', 'Checked in')];
+        $applied = $record['applied'];
+        $old = $before['applied'];
+        if ('none' !== $applied['status'] && [$applied['version'], $applied['status'], $applied['error']] !== [$old['version'] ?? 0, $old['status'] ?? 'none', $old['error'] ?? '']) {
+            $lines[] = 'applied' === $applied['status']
+                ? AgentLog::line('settings', 'ok', 'Settings version ' . $applied['version'] . ' is in use on the computer')
+                : AgentLog::line('settings', 'problem', 'The computer could not apply its settings: ' . ($applied['error'] ?: 'no reason given'));
+        }
+        $versions = [
+            'Agent' => [$before['inventory']['agent_version'] ?? '', $record['inventory']['agent_version'] ?? ''],
+            'Sign-in component' => [$before['inventory']['component']['version'] ?? '', $record['inventory']['component']['version'] ?? ''],
+        ];
+        foreach ($versions as $what => [$was, $is]) {
+            if ($was !== $is) {
+                $lines[] = AgentLog::line('software', 'info', $what . ' version: ' . ($was ?: 'none') . ' → ' . ($is ?: 'none'));
+            }
+        }
+        foreach ($events as $event) {
+            $lines[] = AgentLog::line('alert', in_array($event['kind'], ['uninstalled', 'lost_done'], true) ? 'info' : 'problem', self::EVENT_KINDS[$event['kind']], false);
+        }
+        if ('' !== $record['config']['error']) {
+            $lines[] = AgentLog::line('settings', 'problem', 'No settings sent: ' . $record['config']['error']);
+        } elseif ($configSent) {
+            $lines[] = AgentLog::line('settings', 'info', 'Settings version ' . $record['config']['version'] . ' sent');
+        }
+        if (null !== $update) {
+            $lines[] = AgentLog::line('software', 'info', 'Agent ' . $update['version'] . ' offered');
+        }
+        return $lines;
     }
 
     /**

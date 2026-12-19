@@ -1149,6 +1149,29 @@ $admin->post('/portal/index.php?r=endpoint&id=' . $linux->id, ['op' => 'disable'
 $reply = $agentCall('checkin', ['applied' => ['version' => 1, 'status' => 'applied', 'error' => '', 'at' => time()]], $linux);
 check('disabled endpoint refused by the API', 403 === $agentHttp->status && 'disabled' === ($reply['error'] ?? ''));
 check('disabled endpoint lost its RADIUS client', null === (new Portal\Radius())->client($linuxClient['id'] ?? ''));
+// the filter of the Computers list, and the activity log
+$admin->get('/portal/index.php?r=endpoints&health=disabled');
+check('computers filter: by state', str_contains($admin->body, 'r=endpoint&amp;id=' . $linux->id) && !str_contains($admin->body, 'r=endpoint&amp;id=' . $windows->id) && str_contains($admin->body, 'value="disabled" selected'));
+$admin->get('/portal/index.php?r=endpoints&health=pending');
+check('computers filter: nothing matches', str_contains($admin->body, 'No endpoint matches the filter'));
+check('computers filter: applies when a list is changed', str_contains($admin->body, 'data-auto-submit') && str_contains((string) file_get_contents(__DIR__ . '/../assets/portal.js'), 'form[data-auto-submit] select'));
+$linuxLog = Portal\AgentLog::of((string) $linux->id);
+$linuxTexts = implode("\n", array_column($linuxLog, 'text'));
+check('activity log: enrolment, check-in, settings sent and in use', str_contains($linuxTexts, 'Enrolled with the policy "Linux servers"') && str_contains($linuxTexts, 'Checked in')
+    && str_contains($linuxTexts, 'Settings version 1 sent') && str_contains($linuxTexts, 'Settings version 1 is in use'), $linuxTexts);
+check('activity log: refused requests with the reason', str_contains($linuxTexts, 'This request was already received.') && str_contains($linuxTexts, 'Invalid request signature.') && str_contains($linuxTexts, 'disabled in the portal'), $linuxTexts);
+check('activity log: ordinary check-ins are counted on one line', [2] === array_values(array_column(array_filter($linuxLog, static fn (array $l): bool => 'checkin' === $l['kind']), 'count')), json_encode($linuxLog));
+$admin->get('/portal/index.php?r=endpoint-log');
+check('activity log page: all computers, host names escaped', 200 === $admin->status && str_contains($admin->body, 'web-01') && str_contains($admin->body, '&lt;b&gt;PC-07&lt;/b&gt;') && !str_contains($admin->body, '<b>PC-07</b>')
+    && str_contains($admin->body, 'Invalid, expired or used-up enrolment token.'));
+$admin->get('/portal/index.php?r=endpoint-log&id=' . $linux->id . '&result=problem');
+check('activity log page: filtered by computer and result', str_contains($admin->body, 'Invalid request signature.') && !str_contains($admin->body, 'Settings version 1 sent') && !str_contains($admin->body, 'used-up enrolment token'));
+$admin->get('/portal/index.php?r=endpoint&id=' . $linux->id);
+check('computer page shows its activity', str_contains($admin->body, 'id="activity"') && str_contains($admin->body, 'Settings version 1 sent'));
+$help->get('/portal/index.php?r=endpoint-log');
+check('helpdesk has no access to the activity log', 403 === $help->status);
+$logText = implode('', array_map('file_get_contents', glob(Portal\Config::dataDir() . '/endpoint-log/*.json') ?: []));
+check('activity log never holds tokens or secrets', '' !== $logText && !str_contains($logText, substr($enrolToken, 13)) && !str_contains($logText, (string) ($pushed['secrets']['radius_secret'] ?? 'no-secret')));
 $help->get('/portal/index.php?r=endpoints');
 check('helpdesk has no endpoint access', 403 === $help->status);
 $auditText = (string) file_get_contents(Portal\Config::auditFile());
@@ -1225,6 +1248,8 @@ $result = $cpClient($gatewayUrl, $cpSecret, $laptop)->CheckUserTokenOnServer('cp
 check('CP gateway: wrong code refused', 0 !== $result && _MULTIOTP_SERVER_AUTH_FAILED_ !== $result, "result $result");
 $result = $cpClient($gatewayUrl, 'ClientServerSecret', $laptop)->CheckUserTokenOnServer('cp.tester', next_code($cpSeed, $cpStep));
 check('CP gateway: default/other secret refused', _MULTIOTP_SERVER_AUTH_FAILED_ === $result, "result $result");
+$signInTexts = implode("\n", array_column(Portal\AgentLog::of((string) $windows->id), 'text'));
+check('activity log: Windows sign-ins with their result', str_contains($signInTexts, 'cp.tester: code accepted') && str_contains($signInTexts, 'cp.tester: refused, wrong or missing code'), $signInTexts);
 $linuxUrl = preg_replace('/e=[0-9a-f]+/', 'e=' . $linux->id, $gatewayUrl);
 check('CP gateway: a Linux endpoint id is refused', 0 !== $cpClient($linuxUrl, $cpSecret, $laptop)->CheckUserTokenOnServer('cp.tester', next_code($cpSeed, $cpStep)));
 $legacy = (new Browser($base))->post('/multiotp.server.php', ['data' => '<multiOTP version="4.0"><CheckUserExists><UserId>cp.tester</UserId></CheckUserExists></multiOTP>'], [], false);
@@ -1327,6 +1352,10 @@ check('sign-in set-up: wrong first code refused', 'wrong_code' === ($ans['status
 $bobStep = null;
 [$st, $ans] = $cpEnrol($cpSecret, ['step' => 'confirm', 'user' => 'bob', 'code' => next_code($bobSeed, $bobStep)]);
 check('sign-in set-up: right first code: done', 'done' === ($ans['status'] ?? ''), json_encode($ans));
+$setupTexts = implode("\n", array_column(Portal\AgentLog::of((string) $windows->id), 'text'));
+check('activity log: QR code set-up, with the reason when there is none', str_contains($setupTexts, 'the computer policy does not allow set-up at sign-in') && str_contains($setupTexts, 'bob: no QR code, wrong Windows password')
+    && str_contains($setupTexts, 'cp.tester: no QR code, not a user from the directory') && str_contains($setupTexts, 'bob: QR code shown') && str_contains($setupTexts, 'bob: authenticator set up'), $setupTexts);
+check('activity log: no password, key or code from the set-up', !str_contains($setupTexts, 'bob-test-password') && !str_contains($setupTexts, 'wrong-password') && !str_contains($setupTexts, (string) ($ans['secret'] ?? 'no-key')));
 Portal\MultiotpService::reset();
 $engine = Portal\MultiotpService::get();
 $engine->SetUser('bob');

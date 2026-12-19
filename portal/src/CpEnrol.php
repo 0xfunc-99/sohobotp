@@ -68,12 +68,25 @@ final class CpEnrol
         $req = null === $plain ? null : json_decode($plain, true);
         if (!is_array($req) || 1 !== ($req['v'] ?? null) || !is_string($req['n'] ?? null) || !preg_match('/^[0-9a-f]{32}$/', $req['n'])
             || abs(time() - (int) ($req['t'] ?? 0)) > 300 || !in_array($req['step'] ?? '', ['start', 'confirm'], true)) {
+            AgentLog::add($id, [AgentLog::line('setup', 'problem', 'Set-up request refused: it could not be read (wrong secret, or the computer\'s clock differs by more than 5 minutes)')], $ip);
             self::raw(400, 'Bad request.');
         }
         if (!self::freshNonce($id, $req['n'])) {
             self::raw(409, 'Replayed request.');
         }
-        $reply = static function (array $answer) use ($key, $id, $req): never {
+        $username = '';
+        // $why: for the activity log only, never sent to the computer
+        $reply = static function (array $answer, string $why = '') use ($key, $id, $req, $ip, &$username): never {
+            [$result, $text] = match ($answer['status']) {
+                'scan' => ['ok', 'QR code shown'],
+                'done' => ['ok', 'authenticator set up'],
+                'bad_password' => ['problem', 'no QR code, wrong Windows password'],
+                'wrong_code' => ['problem', 'wrong first code'],
+                'expired' => ['problem', 'set-up expired or too many wrong codes'],
+                'off' => ['info', 'no QR code'],
+                default => ['info', 'no QR code'],
+            };
+            AgentLog::add($id, [AgentLog::line('setup', $result, ('' === $username ? 'Unknown user' : $username) . ': ' . $text . ('' === $why ? '' : ', ' . $why), false)], $ip);
             while (ob_get_level() > 0) {
                 ob_end_clean();
             }
@@ -83,11 +96,11 @@ final class CpEnrol
         };
         Audit::setActor('sign-in screen ' . $id);
         $audit = Audit::default();
-        if (empty($policy['enrol_at_signin'])) {
-            $reply(['status' => 'off']);
-        }
         $username = mb_strtolower(trim(mb_substr((string) ($req['user'] ?? ''), 0, 128)));
         $username = (string) preg_replace('/^[^\\\\]*\\\\|@.*$/', '', $username); // DOMAIN\user, user@domain
+        if (empty($policy['enrol_at_signin'])) {
+            $reply(['status' => 'off'], 'the computer policy does not allow set-up at sign-in');
+        }
         $users = new Users();
         $user = null === Users::validateName($username) && $users->exists($username) ? $users->get($username) : null;
         $pendingKey = $id . '|' . $username;
@@ -100,14 +113,18 @@ final class CpEnrol
                 // exists, e.g. one an administrator created and whose QR code is not used yet: a
                 // compromised computer could then take over that user's code everywhere.
                 if (empty($policy['enrol_local']) || !self::reportedLocalAccount($endpoint, $username) || null !== $user) {
-                    $reply(['status' => 'not_needed']); // the normal sign-in decides
+                    $reply(['status' => 'not_needed'], match (true) { // the normal sign-in decides
+                        empty($policy['enrol_local']) => 'the computer policy does not allow it for local Windows accounts',
+                        null !== $user => 'a SohobOTP user of this name already exists',
+                        default => 'the computer did not report this local account',
+                    });
                 }
             } else {
                 if (null === $user || !$user['synchronized'] || '' === $user['synced_dn']) {
-                    $reply(['status' => 'not_needed']); // local accounts and unknown users: the normal sign-in decides
+                    $reply(['status' => 'not_needed'], null === $user ? 'not a SohobOTP user' : 'not a user from the directory'); // the normal sign-in decides
                 }
                 if (null !== $user['last_login'] && null === (new SelfEnrol())->resetAt($user['user'])) {
-                    $reply(['status' => 'not_needed']); // already signs in with a code: no password check needed
+                    $reply(['status' => 'not_needed'], 'already signs in with a code'); // no password check needed
                 }
                 $engine = MultiotpService::get();
                 $engine->SetUser($user['user']);
@@ -117,7 +134,7 @@ final class CpEnrol
                     $reply(['status' => 'bad_password']);
                 }
                 if (null !== ($refusal = (new SelfEnrol())->refusal($user))) {
-                    $reply(['status' => 'not_needed']);
+                    $reply(['status' => 'not_needed'], 'the user already has a code or may not set one up');
                 }
             }
             $seed = random_bytes(20);
@@ -163,13 +180,13 @@ final class CpEnrol
         }
         if (!empty($pending['create']) && null !== $user) {
             self::forget($pendingKey);
-            $reply(['status' => 'not_needed']); // a local account's user appeared meanwhile: never take it over
+            $reply(['status' => 'not_needed'], 'a SohobOTP user of this name appeared meanwhile'); // never take it over
         }
         if (null === $user) {
             // local account (start checked it): its SohobOTP user, created now that the first code is right
             if ($users->exists($username)) {
                 self::forget($pendingKey);
-                $reply(['status' => 'not_needed']); // created elsewhere meanwhile
+                $reply(['status' => 'not_needed'], 'a SohobOTP user of this name appeared meanwhile');
             }
             $users->create(['user' => $username, 'display_name' => $username . ' on ' . (string) ($endpoint['inventory']['hostname'] ?? $id), 'token_serial' => '']);
             $audit->record('user.create', 'success', $username, ['via' => 'sign-in screen (local account)', 'endpoint' => $id]);
@@ -177,7 +194,7 @@ final class CpEnrol
         }
         if (null !== (new SelfEnrol())->refusal($user)) { // set up elsewhere meanwhile
             self::forget($pendingKey);
-            $reply(['status' => 'not_needed']);
+            $reply(['status' => 'not_needed'], 'set up elsewhere meanwhile');
         }
         $users->enrollSoftwareToken($user['user'], $seedHex, $step);
         (new SelfEnrol())->markDone($user['user'], 'self', 'sign-in screen ' . $ip);

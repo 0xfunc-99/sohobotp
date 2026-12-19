@@ -245,3 +245,12 @@
     </div>
   <?php endif; ?>
 </section>
+
+<section class="panel" id="activity">
+  <div class="toolbar">
+    <h2>Activity</h2>
+    <a class="button" href="<?= e(route('endpoint-log', ['id' => $endpoint['id']])) ?>">Full activity log</a>
+  </div>
+  <p class="hint">What this computer and the portal said to each other, newest first.</p>
+  <?php $computers = null; require PORTAL_ROOT . '/templates/partials/activity-table.php'; ?>
+</section>

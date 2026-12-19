@@ -8,6 +8,8 @@ defined('PORTAL_ROOT') || exit;
 /** Endpoints (agents), endpoint groups and enrolment tokens. */
 final class EndpointsController extends Controller
 {
+    private const ACTIVITY_SHOWN = 300;
+
     public function index(): void
     {
         $this->requirePermission('endpoints.view');
@@ -172,8 +174,31 @@ final class EndpointsController extends Controller
             'canCreateUsers' => $this->can('users.manage'),
             'tamper' => $endpoints->tamperState($endpoint),
             'alerts' => Endpoints::alerts($endpoint),
+            'activity' => array_slice(AgentLog::of($endpoint['id']), 0, 25),
             'shownCode' => $shownCode,
             'portalReleaseKey' => AgentReleases::fingerprint(),
+        ]);
+    }
+
+    /** What the portal and the computers said to each other (AgentLog). */
+    public function activity(): void
+    {
+        $this->requirePermission('endpoints.view');
+        $names = [];
+        foreach ((new Endpoints())->endpoints() as $endpoint) {
+            $names[$endpoint['id']] = ['name' => $endpoint['inventory']['hostname'] ?: $endpoint['id'], 'os' => $endpoint['os']];
+        }
+        $id = $this->query('id', 20);
+        $id = isset($names[$id]) || AgentLog::UNKNOWN === $id ? $id : '';
+        $kind = isset(AgentLog::KINDS[$this->query('kind', 16)]) ? $this->query('kind', 16) : '';
+        $result = isset(AgentLog::RESULTS[$this->query('result', 16)]) ? $this->query('result', 16) : '';
+        $lines = array_values(array_filter('' === $id ? AgentLog::all() : AgentLog::of($id), static fn (array $line): bool => ('' === $kind || $line['kind'] === $kind) && ('' === $result || $line['result'] === $result)));
+        $this->view->render('endpoint-log', [
+            'title' => 'Activity log',
+            'lines' => array_slice($lines, 0, self::ACTIVITY_SHOWN),
+            'total' => count($lines),
+            'names' => $names,
+            'filters' => ['id' => $id, 'kind' => $kind, 'result' => $result],
         ]);
     }
 

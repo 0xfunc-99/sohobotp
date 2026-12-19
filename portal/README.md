@@ -280,6 +280,14 @@ agent itself is built separately (`portal/tasks/codex-agent.md`).
     Computers page until an administrator marks them as seen.
   - What the agent does on the machine, and its limits: `agent/README.md`, *Tamper protection*;
     wire format: docs/agent-protocol.md section 5.
+- **Activity log** (`AgentLog`, Computers → *Activity log* and at the bottom of each computer's
+  page, permission `endpoints.view`): what each computer and the portal said to each other.
+  Check-ins, settings sent / applied / failed, agent and Sign-in downloads, Windows sign-ins,
+  QR code set-ups (with the reason when no QR code was shown) and refused requests with the
+  reason; requests no known computer sent are under *Unknown computers*. Never codes, passwords
+  or secrets. `<data>/endpoint-log/<id>.json`, last 300 entries per computer (repeated entries
+  are counted on one line), removed with the computer. With high availability each portal
+  server keeps its own.
 - **Group Policy kit** (`GpoKit`, on the *Add a computer* page, permission `endpoints.manage`):
   a zip built per request with a computer startup script, the plain Windows agent programs
   (Intel/AMD and ARM, whichever the portal has), the portal's CA certificate and a README with
