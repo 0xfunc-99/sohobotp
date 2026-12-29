@@ -232,7 +232,7 @@ As in Part C, with these differences:
 | Windows: applied, but no code is asked | SohobOTP Sign-in is not installed | Tick **Install and update SohobOTP Sign-in automatically** in the policy |
 | Windows: no QR code | The user has a code already, a PIN was typed, or it is off in the policy | Look at **Computers > Activity log**: it gives the reason |
 | Linux: no QR code | The user has a code already, the agent is older than 0.3.6, or the account is newer than a minute | Look at **Computers > Activity log** |
-| Linux: the right code is refused | The portal sees another address than the machine's own | In the portal's RADIUS list, open the entry that starts with `ep-`, correct its address, save and apply |
+| Linux: the right code is refused | The portal sees another address than the machine's own | In the portal, open **VPNs and devices**, click **Edit** next to the server that starts with `ep-`, correct its address, save, then **Apply configuration** |
 | The clock differs by more than 5 minutes | Wrong time on the computer | Set the clock, then sign in again |
 | `cannot reach the portal` | Network, firewall or certificate | Open the portal address from that computer. Check TCP 443 |
 
