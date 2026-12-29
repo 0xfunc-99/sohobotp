@@ -60,6 +60,10 @@ func (f *fakePortal) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"checkin_interval":60,"state":"pending","config":null,"update":null}`))
 		return
 	}
+	if f.mode == "notice" {
+		w.Write([]byte(`{"checkin_interval":60,"state":"active","notice":"address\u001b[2J taken\nby lin-01","config":null}`))
+		return
+	}
 	reply := protocol.CheckinReply{CheckinInterval: 45, State: "active"}
 	if f.seen.Applied.Version < f.version {
 		sealed, _ := box.SealAnonymous(nil, []byte("Radius-Secret-0123"), f.boxPub, rand.Reader)
@@ -115,6 +119,21 @@ func setup(t *testing.T) (*Agent, *fakePortal, *recordApplier) {
 	}
 	rec := &recordApplier{}
 	return &Agent{St: st, Keys: keys, Client: c, Applier: rec, Log: func(string, ...any) {}, now: time.Now}, fp, rec
+}
+
+func TestPortalSaysWhyThereAreNoSettings(t *testing.T) {
+	a, fp, rec := setup(t)
+	fp.mode = "notice"
+	if _, err := a.Once(); err != nil {
+		t.Fatal(err)
+	}
+	if a.St.Notice != "address [2J taken by lin-01" || len(rec.got) != 0 {
+		t.Fatalf("notice %q", a.St.Notice)
+	}
+	fp.mode = "active"
+	if a.Once(); a.St.Notice != "" || a.St.Applied.Version != 1 {
+		t.Fatalf("notice not cleared: %q", a.St.Notice)
+	}
 }
 
 func TestCheckinAppliesAndReports(t *testing.T) {

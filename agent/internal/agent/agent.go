@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"strings"
 	"time"
+	"unicode"
 
 	"multiotp-portal/agent/internal/client"
 	"multiotp-portal/agent/internal/inventory"
@@ -89,6 +91,11 @@ func (a *Agent) Once() (time.Duration, error) {
 	if reply.State != "" {
 		a.St.PortalState = reply.State
 	}
+	if notice := cleanNotice(reply.Notice); notice != a.St.Notice {
+		if a.St.Notice = notice; notice != "" {
+			a.Log("the portal sends no settings: %s", notice)
+		}
+	}
 	if reply.CheckinInterval > 0 {
 		a.St.CheckinInterval = reply.CheckinInterval
 	}
@@ -106,6 +113,15 @@ func (a *Agent) Once() (time.Duration, error) {
 		return a.nextBackoff(), err
 	}
 	return a.interval(), nil
+}
+
+// cleanNotice makes the portal's text safe to log and print: one line, bounded.
+func cleanNotice(s string) string {
+	s = strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsControl(r) }), " ")
+	if r := []rune(s); len(r) > 400 {
+		s = string(r[:400])
+	}
+	return s
 }
 
 func (a *Agent) handle(env *protocol.Envelope) {

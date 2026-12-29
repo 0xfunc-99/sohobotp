@@ -988,6 +988,7 @@ final class Endpoints
                 ];
                 try {
                     if (null === $client) {
+                        $this->releaseReinstalled($endpoint);
                         [$client] = $radius->createClient($input);
                         $changed = true;
                     } elseif ($client['group_id'] !== $input['group_id'] || $client['require_message_authenticator'] !== $input['require_message_authenticator']) {
@@ -995,7 +996,7 @@ final class Endpoints
                         $changed = true;
                     }
                 } catch (ValidationException $invalid) {
-                    $error = 'RADIUS client not created: ' . $invalid->getMessage();
+                    $error = 'RADIUS client not created: ' . $invalid->getMessage() . $this->addressHint($endpoint);
                     $client = null;
                 }
             } elseif (null !== $client) {
@@ -1016,6 +1017,51 @@ final class Endpoints
         if ($freed) {
             $this->retryRadiusErrors();
         }
+    }
+
+    /** The other Linux endpoint whose RADIUS client has this endpoint's address, or null. */
+    private function addressHolder(array $endpoint): ?array
+    {
+        foreach ($this->endpoints() as $other) {
+            if ($other['id'] !== $endpoint['id'] && 'linux' === $other['os'] && '' !== ($other['radius_client_id'] ?? '') && $other['enrolled_ip'] === $endpoint['enrolled_ip']) {
+                return $other;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * A machine installed again enrols as a new endpoint while its old one still holds the
+     * RADIUS client of the address: the new one would never get its settings. The old one gives
+     * it up when it is clearly the same machine (same address and host name) and has stopped
+     * checking in (3 intervals); two live computers behind one address are never touched.
+     */
+    private function releaseReinstalled(array $endpoint): void
+    {
+        $old = $this->addressHolder($endpoint);
+        $name = strtolower((string) ($endpoint['inventory']['hostname'] ?? ''));
+        // never a computer reported lost: its block (and its secret) must stay
+        if (null === $old || self::isLost($old) || '' === $name || $name !== strtolower((string) ($old['inventory']['hostname'] ?? ''))) {
+            return;
+        }
+        $interval = (int) ($this->group($old['group_id'])['policy']['checkin_interval'] ?? 60);
+        if (max((int) $old['last_seen'], (int) $old['enrolled_at']) > time() - max(180, 3 * $interval)) {
+            return;
+        }
+        (new Radius())->deleteClient($old['radius_client_id']);
+        self::endpointStore($old['id'])->update(static function (array &$data): void {
+            $data['radius_client_id'] = '';
+            $data['radius_error'] = 'This computer was installed again and is now another entry in the list: delete this one.';
+        });
+        Audit::default()->record('endpoint.replaced', 'success', $endpoint['inventory']['hostname'], ['endpoint' => $old['id'], 'by' => $endpoint['id'], 'address' => $endpoint['enrolled_ip']]);
+    }
+
+    /** What to do about an address that is taken, for the administrator. */
+    private function addressHint(array $endpoint): string
+    {
+        $other = $this->addressHolder($endpoint);
+        return null === $other ? '' : ' It belongs to the computer "' . (($other['inventory']['hostname'] ?? '') ?: $other['id']) . '" (enrolled ' . gmdate('Y-m-d H:i', (int) $other['enrolled_at'])
+            . ' UTC). Same computer installed again: delete the old entry. Two computers behind one address (NAT): the portal must see a different address for each.';
     }
 
     /**
@@ -1157,7 +1203,12 @@ final class Endpoints
                 $data['last_ip'] = $ip;
             });
             AgentLog::add($id, [AgentLog::line('checkin', 'problem', 'Checked in, but it waits for approval: no settings were sent')], $ip, (int) ($group['policy']['checkin_interval'] ?? 60));
-            return ['checkin_interval' => (int) ($group['policy']['checkin_interval'] ?? 60), 'state' => 'pending', 'config' => null, 'update' => null];
+            return ['checkin_interval' => (int) ($group['policy']['checkin_interval'] ?? 60), 'state' => 'pending', 'notice' => 'This computer waits for approval in the portal.', 'config' => null, 'update' => null];
+        }
+        if ('' !== ($endpoint['radius_error'] ?? '')) {
+            // tried again at every check-in: the computer that held the address may be gone by now
+            $this->syncRadiusClients(static fn (array $e): bool => $e['id'] === $id);
+            $endpoint = $this->endpoint($id) ?? throw new AgentError('unknown_endpoint', 401, 'Unknown endpoint.');
         }
         $events = self::events($request['events'] ?? null);
         [$policy, $secrets, $error] = $this->desired($endpoint, $group);
@@ -1234,6 +1285,7 @@ final class Endpoints
         return [
             'checkin_interval' => $interval,
             'state' => 'active',
+            'notice' => null === $policy ? $error : '',
             'config' => $config,
             'update' => $update,
         ];

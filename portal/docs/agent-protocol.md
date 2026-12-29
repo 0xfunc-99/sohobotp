@@ -105,13 +105,16 @@ without secrets. `events` is optional (tamper protection, section 5).
 Response 200:
 
 ```json
-{ "checkin_interval": 60, "state": "active", "config": null, "update": null }
+{ "checkin_interval": 60, "state": "active", "notice": "", "config": null, "update": null }
 ```
 
 - `state`: `active`, or `pending` while the machine waits for approval (enrolment token with
   administrator or Active Directory approval). A pending machine gets no configuration; the
   agent keeps checking in at the interval and shows the state in `status`.
 
+- `notice` (optional): why the portal sends no configuration (waiting for approval, no RADIUS
+  client because another computer has the same address); empty otherwise. Agent 0.3.5 and later
+  log it and show it in `status`.
 - `config`: `null` when the agent's applied version is current; otherwise a signed
   configuration envelope (section 4). After a `failed` apply of version N the portal
   sends N again only when it changes (version N+1).

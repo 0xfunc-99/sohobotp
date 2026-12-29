@@ -426,12 +426,36 @@ $old->id = $endpoints->enroll($old->enrollRequest($reToken, $linInventory), '192
 $new = new AgentSim();
 $new->id = $endpoints->enroll($new->enrollRequest($reToken, $linInventory), '192.0.2.90', 'portal.example.test')['endpoint_id'];
 check('re-install: second endpoint at the same address waits, with the reason', '' === $endpoints->endpoint($new->id)['radius_client_id'] && str_contains($endpoints->endpoint($new->id)['radius_error'], 'already'));
-check('re-install: no configuration while waiting', null === $checkin($new, $none, null, '192.0.2.90')['config']);
+$waitingReply = $checkin($new, $none, null, '192.0.2.90');
+check('re-install: no configuration while waiting', null === $waitingReply['config']);
+check('re-install: the agent and the page say why, and which computer', str_contains($waitingReply['notice'], 'lin-01') && $waitingReply['notice'] === $endpoints->endpoint($new->id)['radius_error'], $waitingReply['notice']);
 $endpoints->deleteEndpoint($old->id);
 $freedRecord = $endpoints->endpoint($new->id);
 check('re-install: deleting the old endpoint gives the new one its RADIUS client', '' !== $freedRecord['radius_client_id'] && '' === $freedRecord['radius_error']);
 check('re-install: the new endpoint now gets its configuration', null !== $checkin($new, $none, null, '192.0.2.90')['config']);
 $endpoints->deleteEndpoint($new->id);
+
+// --- Endpoints: installed again without deleting the old entry: it takes over once the old one is silent
+[, $takeToken] = $endpoints->createToken($servers['id'], 'takeover', 1, 5, 'unit');
+$age = static fn (string $id) => (new Portal\JsonStore(Config::dataDir() . "/endpoints/$id.json"))->update(static function (array &$d): void { $d['last_seen'] = $d['enrolled_at'] = time() - 3600; });
+$enrolAt = static function (string $host) use ($endpoints, $takeToken, $linInventory): AgentSim {
+    $sim = new AgentSim();
+    $sim->id = $endpoints->enroll($sim->enrollRequest($takeToken, ['hostname' => $host] + $linInventory), '192.0.2.91', 'portal.example.test')['endpoint_id'];
+    return $sim;
+};
+$first = $enrolAt('lin-91');
+$age($first->id);
+$otherName = $enrolAt('lin-other');
+check('same address, another host name: nothing taken over', '' === $endpoints->endpoint($otherName->id)['radius_client_id'] && '' !== $endpoints->endpoint($first->id)['radius_client_id']);
+$endpoints->deleteEndpoint($otherName->id);
+$endpoints->setLost($first->id, ['note' => '', 'sign_out' => false, 'by' => 'unit']);
+$again = $enrolAt('lin-91');
+check('lost computer: its RADIUS client is never taken over', '' === $endpoints->endpoint($again->id)['radius_client_id'] && '' !== $endpoints->endpoint($first->id)['radius_client_id']);
+$endpoints->setLost($first->id, null);
+check('installed again: settings at the next check-in once the old entry is silent', null !== $checkin($again, $none, null, '192.0.2.91')['config']);
+check('installed again: the old entry gave up its RADIUS client and says why', '' === $endpoints->endpoint($first->id)['radius_client_id'] && str_contains($endpoints->endpoint($first->id)['radius_error'], 'installed again'));
+$endpoints->deleteEndpoint($first->id);
+$endpoints->deleteEndpoint($again->id);
 
 // --- Endpoints: a shorter saved list replaces the default list (no positional merge)
 $effective = Endpoints::effectivePolicy(['linux' => ['services' => ['sshd']], 'windows' => []]);

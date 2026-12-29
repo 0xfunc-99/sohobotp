@@ -140,7 +140,8 @@ type Protection struct {
 // CheckinReply is the answer to a=checkin. Unknown fields are ignored.
 type CheckinReply struct {
 	CheckinInterval int       `json:"checkin_interval"`
-	State           string    `json:"state"` // active | pending
+	State           string    `json:"state"`  // active | pending
+	Notice          string    `json:"notice"` // why the portal sends no configuration ("" when it does)
 	Config          *Envelope `json:"config"`
 	Update          *Update   `json:"update"`
 }

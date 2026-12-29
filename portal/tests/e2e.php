@@ -168,6 +168,14 @@ function next_code(string $secret, ?int &$lastStep): string
     return Totp::code($secret, $lastStep);
 }
 
+/** A code that is wrong now and stays wrong: the engine also accepts the codes of the next and last 10 minutes. */
+function wrong_code(string $secret): string
+{
+    $near = array_map(static fn (int $step): string => Totp::code($secret, intdiv(time(), 30) + $step), range(-30, 30));
+    for ($code = '000000'; in_array($code, $near, true); $code = sprintf('%06d', (int) $code + 1));
+    return $code;
+}
+
 /** Password -> enrol -> forced password change. Returns the TOTP secret. */
 function first_sign_in(Browser $b, string $user, string $temp, string $newPassword, ?int &$step): string
 {
@@ -1244,7 +1252,7 @@ $cpSecret = (string) ($winConfig['secrets']['cp_shared_secret'] ?? '');
 $result = $cpClient($gatewayUrl, $cpSecret, $laptop)->CheckUserTokenOnServer('cp.tester', next_code($cpSeed, $cpStep));
 check('CP gateway: right code accepted with the endpoint secret', 0 === $result, "result $result");
 check('CP gateway: offline cache off in this group, nothing cached on the laptop', !is_file("$laptop/users/cp.tester.db"));
-$result = $cpClient($gatewayUrl, $cpSecret, $laptop)->CheckUserTokenOnServer('cp.tester', '000000' === Portal\Totp::code($cpSeed, intdiv(time(), 30)) ? '111111' : '000000');
+$result = $cpClient($gatewayUrl, $cpSecret, $laptop)->CheckUserTokenOnServer('cp.tester', wrong_code($cpSeed));
 check('CP gateway: wrong code refused', 0 !== $result && _MULTIOTP_SERVER_AUTH_FAILED_ !== $result, "result $result");
 $result = $cpClient($gatewayUrl, 'ClientServerSecret', $laptop)->CheckUserTokenOnServer('cp.tester', next_code($cpSeed, $cpStep));
 check('CP gateway: default/other secret refused', _MULTIOTP_SERVER_AUTH_FAILED_ === $result, "result $result");

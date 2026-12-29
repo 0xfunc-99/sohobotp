@@ -33,6 +33,7 @@ type State struct {
 	PortalState     string           `json:"portal_state"` // active | pending | disabled | unknown
 	LastCheckin     int64            `json:"last_checkin"`
 	LastError       string           `json:"last_error"`
+	Notice          string           `json:"notice,omitempty"` // from the portal: why it sends no configuration
 	// self-update: a refused version is not retried for an hour
 	UpdateFailedVersion string `json:"update_failed_version,omitempty"`
 	UpdateFailedAt      int64  `json:"update_failed_at,omitempty"`

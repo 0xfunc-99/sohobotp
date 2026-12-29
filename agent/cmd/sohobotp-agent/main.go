@@ -307,6 +307,9 @@ func report(st *state.State) {
 	}
 	fmt.Printf("Portal:          %s\nEndpoint:        %s\nState:           %s\nLast check-in:   %s\nConfiguration:   version %d, %s\n",
 		st.PortalURL, st.EndpointID, portalState, last, st.Applied.Version, st.Applied.Status)
+	if st.Notice != "" {
+		fmt.Printf("No settings:     %s\n", st.Notice)
+	}
 	if st.Applied.Error != "" {
 		fmt.Printf("Apply error:     %s\n", st.Applied.Error)
 	}
