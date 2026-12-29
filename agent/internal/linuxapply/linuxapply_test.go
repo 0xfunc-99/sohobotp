@@ -49,6 +49,7 @@ const sshdConfig = "Include /etc/ssh/sshd_config.d/*.conf\nPermitRootLogin prohi
 
 type fakeSystem struct {
 	failSSHD bool
+	runDir   string // sshd -t fails like OpenSSH until this directory exists
 	selinux  string // "" no SELinux tools, "off" / "on": authlogin_radius state, "disabled"
 	calls    []string
 }
@@ -57,6 +58,11 @@ func (f *fakeSystem) Run(name string, args ...string) (string, error) {
 	f.calls = append(f.calls, name+" "+strings.Join(args, " "))
 	if name == "sshd" && f.failSSHD {
 		return "/etc/ssh/sshd_config.d/50-sohobotp.conf line 3: Bad configuration option", errors.New("exit status 255")
+	}
+	if name == "sshd" && f.runDir != "" {
+		if _, err := os.Stat(f.runDir); err != nil {
+			return "Missing privilege separation directory: /run/sshd\r\n", errors.New("exit status 255")
+		}
 	}
 	switch name {
 	case "selinuxenabled":
@@ -274,6 +280,18 @@ func TestSSHDCheckFailureRollsBackEverything(t *testing.T) {
 		if exists(dir, p) {
 			t.Errorf("%s left behind after rollback", p)
 		}
+	}
+}
+
+// Ubuntu 24.04: SSH started on demand (ssh.socket), so /run/sshd does not exist yet.
+func TestSSHStartedOnDemand(t *testing.T) {
+	dir := debian(t)
+	a := &Applier{Root: dir, Sys: &fakeSystem{runDir: filepath.Join(dir, "run/sshd")}}
+	if _, err := a.Apply(policy(), secret); err != nil {
+		t.Fatalf("policy refused on a machine whose SSH starts on demand: %v", err)
+	}
+	if !exists(dir, "/etc/pam.d/"+moduleName) || !exists(dir, sshDropIn) {
+		t.Fatal("policy not in place")
 	}
 }
 

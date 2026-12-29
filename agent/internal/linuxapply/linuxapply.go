@@ -61,6 +61,8 @@ func includesService(content, svc string) bool {
 	return re.MatchString(content)
 }
 
+const sshdRunDir = "/run/sshd"
+
 var (
 	nameRe     = regexp.MustCompile(`(?i)^[a-z_][a-z0-9_.-]{0,31}\$?$`)
 	hostRe     = regexp.MustCompile(`^[A-Za-z0-9.:-]{1,253}$`)
@@ -413,12 +415,26 @@ func (a *Applier) Apply(p *protocol.LinuxPolicy, secret string) ([]Change, error
 		}
 	}
 	if sshChanged && a.Sys.Exists("sshd") {
-		if out, err := a.Sys.Run("sshd", "-t"); err != nil {
+		if out, err := a.testSSHD(); err != nil {
 			return nil, rollback(fmt.Errorf("sshd -t refused the configuration: %s", firstLine(out)))
 		}
 		a.reloadSSH()
 	}
 	return changes, nil
+}
+
+// testSSHD runs sshd -t. Where systemd starts SSH on demand (ssh.socket, Ubuntu 22.10 and later)
+// /run/sshd exists only while ssh.service runs, and sshd -t refuses any configuration without
+// it: create it as the service does (root, 0755; systemd accepts an existing one) and ask again.
+func (a *Applier) testSSHD() (string, error) {
+	out, err := a.Sys.Run("sshd", "-t")
+	if err != nil && strings.Contains(out, "Missing privilege separation directory: "+sshdRunDir) {
+		if mkErr := os.MkdirAll(a.p(sshdRunDir), 0o755); mkErr != nil {
+			return out, err
+		}
+		out, err = a.Sys.Run("sshd", "-t")
+	}
+	return out, err
 }
 
 func (a *Applier) ensureModule() error {
