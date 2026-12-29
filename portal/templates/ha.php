@@ -71,3 +71,23 @@
   <form method="post" action="<?= e(route('ha')) ?>" class="inline"><?= csrf_field() ?><input type="hidden" name="op" value="sync"><button type="submit" class="button-small">Copy the RADIUS configuration now</button></form>
 </section>
 <?php endif; ?>
+
+<?php if ('promoted' === $role): ?>
+<section class="panel">
+  <h2>RADIUS servers after the promotion</h2>
+  <?php if ($radiusInherited): ?>
+    <p>This appliance still uses the RADIUS servers, user group rules and lost computers <strong>copied from the old primary</strong>.
+      They keep working, but they cannot be edited here, and <em>Apply configuration</em> is refused because it would remove them.</p>
+    <p>If the old primary will not come back: add all your servers under <a href="<?= e(route('radius')) ?>">VPNs and devices</a>
+      (<?= (int) $radiusServers ?> so far), then switch. Every VPN or device you did not add stops working, and each one needs its new shared secret.</p>
+    <?php if ($radiusServers > 0): ?>
+      <form method="post" action="<?= e(route('ha')) ?>" class="inline" data-confirm="Replace the RADIUS servers copied from the old primary with the <?= (int) $radiusServers ?> of this portal? Devices missing here can no longer sign users in.">
+        <?= csrf_field() ?><input type="hidden" name="op" value="radius-own">
+        <button type="submit" class="button">Use this portal's RADIUS servers</button>
+      </form>
+    <?php endif; ?>
+  <?php else: ?>
+    <p>This appliance uses the RADIUS servers of its own portal.</p>
+  <?php endif; ?>
+</section>
+<?php endif; ?>

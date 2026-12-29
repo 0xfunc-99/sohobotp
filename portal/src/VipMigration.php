@@ -150,15 +150,32 @@ final class VipMigration
         if (Ha::isSecondary()) { // the routing file comes from the primary (Ha::sync)
             return ['enabled' => false, 'clients' => 0, 'sohobotp' => 0, 'restricted' => 0, 'file' => self::routeFile(), 'written' => false];
         }
+        // Promoted appliance still running the old primary's RADIUS servers: which servers are
+        // restricted, forwarded or lost is only known from the copied file. Keep that, and only
+        // refresh what this appliance knows better (the users' groups, users moved here).
+        $inherited = null;
+        if (Ha::radiusInherited()) {
+            $inherited = self::readRoute();
+            if (null === $inherited) { // nothing to build on: leave the file for a person to look at
+                return ['enabled' => false, 'clients' => 0, 'sohobotp' => 0, 'restricted' => 0, 'file' => self::routeFile(), 'written' => false];
+            }
+        }
         $radius = new Radius();
-        $clients = $radius->vipActive() ? $radius->forwardingClients() : [];
-        $sohobotp = [];
+        if (null === $inherited) {
+            $clients = $radius->vipActive() ? $radius->forwardingClients() : [];
+            $sohobotp = [];
+        } else {
+            $clients = empty($inherited['enabled']) ? [] : array_map('strval', array_keys($inherited['clients'] ?? []));
+            $sohobotp = $inherited['sohobotp'] ?? [];
+        }
         foreach ($this->store->read()['users'] ?? [] as $key => $entry) {
             if ('sohobotp' === $entry['state']) {
                 $sohobotp[(string) $key] = 1;
+            } else {
+                unset($sohobotp[(string) $key]);
             }
         }
-        $restrict = $radius->restrictedClients();
+        $restrict = null === $inherited ? $radius->restrictedClients() : ($inherited['restrict'] ?? []);
         $groups = [];
         if ([] !== $restrict) {
             foreach (MultiotpService::get()->ApiGetUsersArray(['page' => 1, 'itemsPerPage' => 1000000])['users'] ?? [] as $row) {
@@ -194,11 +211,20 @@ final class VipMigration
         return ['enabled' => $route['enabled'], 'clients' => count($clients), 'sohobotp' => count($sohobotp), 'restricted' => count($restrict), 'file' => $file, 'written' => $written];
     }
 
+    /** The routing file as FreeRADIUS reads it, or null when missing or damaged. */
+    private static function readRoute(): ?array
+    {
+        $raw = @file_get_contents(self::routeFile());
+        $route = false === $raw ? null : json_decode($raw, true);
+        return is_array($route) ? $route : null;
+    }
+
     /** Re-export when user groups may have changed (worker): restrictions only, at most every $seconds. */
     public function refreshIfStale(int $seconds): bool
     {
         $file = self::routeFile();
-        if ([] === (new Radius())->restrictedClients() || (is_file($file) && filemtime($file) > time() - $seconds)) {
+        $restricted = Ha::radiusInherited() ? (self::readRoute()['restrict'] ?? []) : (new Radius())->restrictedClients();
+        if ([] === $restricted || (is_file($file) && filemtime($file) > time() - $seconds)) {
             return false;
         }
         $this->export();

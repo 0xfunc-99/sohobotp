@@ -1,6 +1,11 @@
 <?php defined('PORTAL_ROOT') || exit; ?>
 <?php if (null !== $active): ?>
   <div class="alert alert-info" role="status">The configuration is being applied. <a href="<?= e(route('job', ['id' => $active['id']])) ?>">Follow progress</a></div>
+<?php elseif ($state['inherited']): ?>
+  <div class="alert alert-info" role="status">
+    This appliance was promoted: FreeRADIUS still uses the servers and user group rules copied from the old primary, not the list below.
+    Changes here are not active until you switch on the <a href="<?= e(route('ha')) ?>">High availability</a> page.
+  </div>
 <?php elseif ($state['pending']): ?>
   <div class="alert alert-info" role="status">
     There are changes not yet active on FreeRADIUS.

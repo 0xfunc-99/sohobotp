@@ -6,7 +6,9 @@
  *   php ha-node.php add-user <name>                       on A: a user created after the pairing
  *   php ha-node.php check-replica <name>                  on B: is <name> in the local replica?
  *   php ha-node.php login <expect> [reuse]                on B: RADIUS login of ha.user (accepted|rejected)
+ *   php ha-node.php outsider <when>                       on B: ha.outsider (right code, user group not allowed) is refused
  *   php ha-node.php promote                               on B: primary gone, promote
+ *   php ha-node.php after-promote                         on B: RADIUS rules kept, apply refused, worker refresh harmless
  */
 declare(strict_types=1);
 
@@ -24,6 +26,7 @@ use Portal\Radius;
 use Portal\RadiusClient;
 use Portal\Totp;
 use Portal\Users;
+use Portal\VipMigration;
 
 $failures = 0;
 function check(string $name, bool $ok, string $detail = ''): void
@@ -56,10 +59,12 @@ switch ($argv[1] ?? '') {
         check('primary: data moved to MariaDB on the appliance', $result['ok'], (string) $result['error']);
         MultiotpService::reset();
         $users = new Users();
-        $created = $users->create(['user' => 'ha.user', 'display_name' => 'HA tester', 'token_serial' => '']);
+        $created = $users->create(['user' => 'ha.user', 'display_name' => 'HA tester', 'group' => 'vpn-users', 'token_serial' => '']);
         file_put_contents('/tmp/ha-seed', bin2hex(seed_of((string) $created['otpauth'])));
+        $outsider = $users->create(['user' => 'ha.outsider', 'display_name' => 'Not a VPN user', 'group' => 'finance', 'token_serial' => '']);
+        file_put_contents('/tmp/ha-seed-outsider', bin2hex(seed_of((string) $outsider['otpauth'])));
         $radius = new Radius();
-        $group = $radius->saveGroup(null, ['name' => 'HA VPN', 'cache_timeout' => '3600']);
+        $group = $radius->saveGroup(null, ['name' => 'HA VPN', 'cache_timeout' => '3600', 'allowed_groups' => 'vpn-users']);
         [, $secret] = $radius->createClient(['name' => 'vpn-ha', 'address' => '127.0.0.20', 'group_id' => $group['id'], 'nas_type' => 'other', 'require_message_authenticator' => '1']);
         file_put_contents('/tmp/ha-secret', $secret);
         $apply = $radius->apply();
@@ -122,6 +127,24 @@ switch ($argv[1] ?? '') {
         }
         $reply = RadiusClient::authenticate('127.0.0.1', 1812, trim((string) file_get_contents('/tmp/ha-secret')), 'ha.user', Totp::code($seed, $step), '127.0.0.20', 10);
         check("secondary: RADIUS login " . ($argv[3] ?? 'new code') . " -> {$argv[2]}", $argv[2] === $reply['result'] || ('rejected' === $argv[2] && 'accepted' !== $reply['result']), json_encode($reply, JSON_INVALID_UTF8_SUBSTITUTE));
+        break;
+
+    case 'outsider':
+        $seed = hex2bin((string) file_get_contents('/tmp/ha-seed-outsider'));
+        $reply = RadiusClient::authenticate('127.0.0.1', 1812, trim((string) file_get_contents('/tmp/ha-secret')), 'ha.outsider', Totp::code($seed, intdiv(time(), 30)), '127.0.0.20', 10);
+        check('secondary: right code but user group not allowed -> rejected (' . ($argv[2] ?? '') . ')', 'rejected' === $reply['result'], json_encode($reply, JSON_INVALID_UTF8_SUBSTITUTE));
+        break;
+
+    case 'after-promote':
+        $clients = static fn (): string => (string) @file_get_contents('/etc/freeradius/3.0/multiotp-portal-clients.conf');
+        $restrict = static fn (): array => json_decode((string) @file_get_contents(VipMigration::routeFile()), true)['restrict'] ?? [];
+        check('promoted: user group restriction still in the routing file', in_array(['vpn-users'], array_values($restrict()), true), json_encode($restrict()));
+        $before = $clients();
+        $apply = (new Radius())->apply();
+        check('promoted: apply refused while the RADIUS servers are the old primary\'s', !$apply['ok'], $apply['output']);
+        check('promoted: FreeRADIUS keeps the RADIUS clients', '' !== $before && $before === $clients() && str_contains($clients(), 'ipaddr = 127.0.0.20/32'));
+        (new VipMigration())->export(); // what the worker, a sync or a user change does
+        check('promoted: restriction kept after a new export', in_array(['vpn-users'], array_values($restrict()), true), json_encode($restrict()));
         break;
 
     case 'promote':

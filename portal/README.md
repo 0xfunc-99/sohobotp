@@ -459,9 +459,20 @@ the portal's own files.
 - Primary down: *Promote to primary now* on the secondary (or automatically after N
   minutes without the primary's database; off by default because a network split would
   make both primaries): replication stopped, writable, the engine on its own database.
+  The RADIUS configuration copied from the old primary **stays in force** (clients, user group
+  restrictions, lost computers, Symantec VIP forwarding; only users' groups and users moved to
+  SohobOTP are refreshed), and *Apply configuration* is refused, because the promoted portal
+  does not have those servers in its own list. If the old primary is gone for good: add every
+  server in the promoted portal, then *Use this portal's RADIUS servers* (High availability
+  page). An appliance promoted by an older version is protected the same way, but the old
+  version had already dropped its restrictions: enter the servers again and switch.
+- Not copied to the secondary yet: administrators, computers, sign-in apps, websites, API keys
+  and the other portal settings.
 - Point VPNs and other RADIUS devices to both appliances; allow TCP 3306 and 443 between
   them. Test: `tests/run-ha-test.sh` (two appliances: join, replication of a new user, login
-  through the secondary, primary stopped, promotion, login and replay protection after).
+  through the secondary, primary stopped, promotion, login, replay protection, user group restriction and RADIUS
+  clients after). `SOHOBOTP_TEST_NET=172.16.88` picks another free /24 when Docker reports an
+  address overlap, `SOHOBOTP_TEST_IMAGE` another image name.
 
 ## Background worker
 

@@ -21,7 +21,7 @@ defined('PORTAL_ROOT') || exit;
  *
  * ha.json: {role, primary_ip, secondary_ip, portal_url, key (sealed), local_password (sealed),
  *           paired_at, last_sync_at, last_sync_hash, last_sync_error, served_at,
- *           primary_down_since, auto_promote_minutes, promoted_at}
+ *           primary_down_since, auto_promote_minutes, promoted_at, radius_inherited}
  */
 final class Ha
 {
@@ -46,6 +46,27 @@ final class Ha
         $data = $this->store->read();
         unset($data['key'], $data['local_password']);
         return $data + ['role' => 'none'];
+    }
+
+    /**
+     * True on a promoted secondary that still runs the RADIUS configuration copied from the old
+     * primary. Its own radius.json does not describe those servers, so nothing may be generated
+     * from it: applying would remove every RADIUS client, exporting would drop the user group
+     * restrictions and the lost computers. Ends with takeOverRadius(). A promotion made by an
+     * older version (no flag) counts as inherited.
+     */
+    public static function radiusInherited(): bool
+    {
+        $data = (new self())->store->read();
+        return 'promoted' === ($data['role'] ?? '') && false !== ($data['radius_inherited'] ?? true);
+    }
+
+    /** The promoted appliance now runs the RADIUS servers of its own portal (Radius::apply with $takeOver). */
+    public static function takeOverRadius(): void
+    {
+        (new self())->store->update(static function (array &$d): void {
+            $d['radius_inherited'] = false;
+        });
     }
 
     public static function isSecondary(): bool
@@ -299,6 +320,7 @@ final class Ha
             $d['role'] = 'promoted';
             $d['promoted_at'] = time();
             $d['promoted_by'] = $by;
+            $d['radius_inherited'] = true; // in the same write as the role: never a moment without it
         });
         (new VipMigration())->export();
     }

@@ -265,17 +265,27 @@ final class Radius
     public function state(): array
     {
         $data = $this->store->read();
-        return ['pending' => (bool) ($data['pending'] ?? false), 'last_apply' => $data['last_apply'] ?? null];
+        return ['pending' => (bool) ($data['pending'] ?? false), 'last_apply' => $data['last_apply'] ?? null, 'inherited' => Ha::radiusInherited()];
     }
 
     /**
      * Write the candidate file and ask the root helper to install it. Runs in the worker.
-     * @return array{ok: bool, available: bool, output: string}
+     * $takeOver: on a promoted appliance, replace the RADIUS servers copied from the old
+     * primary with the ones of this portal (refused otherwise, and refused without any server).
+     * @return array{ok: bool, available: bool, output: string, refused?: bool} refused: by the portal, FreeRADIUS was not asked
      */
-    public function apply(): array
+    public function apply(bool $takeOver = false): array
     {
         if (Ha::isSecondary()) {
-            return ['ok' => false, 'available' => true, 'output' => 'This appliance is a high-availability secondary: its RADIUS configuration is copied from the primary every minute.'];
+            return ['ok' => false, 'available' => true, 'refused' => true, 'output' => 'This appliance is a high-availability secondary: its RADIUS configuration is copied from the primary every minute.'];
+        }
+        $inherited = Ha::radiusInherited();
+        if ($inherited && !$takeOver) {
+            return ['ok' => false, 'available' => true, 'refused' => true, 'output' => 'This appliance was promoted and still uses the RADIUS servers copied from the old primary. '
+                . 'Applying would remove them. To replace them with the servers of this portal, use the High availability page.'];
+        }
+        if ($inherited && [] === ($this->store->read()['clients'] ?? [])) {
+            return ['ok' => false, 'available' => true, 'refused' => true, 'output' => 'This portal has no RADIUS server yet: add your servers first, the ones copied from the old primary stay active.'];
         }
         $candidate = self::candidateFile();
         $content = $this->render();
@@ -295,6 +305,9 @@ final class Radius
             $data['last_apply'] = ['status' => $result['ok'] ? 'applied' : ($result['available'] ? 'rejected' : 'not available'),
                 'at' => time(), 'hash' => hash('sha256', $content), 'output' => $result['output']];
         });
+        if ($inherited && $result['ok']) {
+            Ha::takeOverRadius();
+        }
         (new VipMigration())->export(); // forwarding starts (or stops) with what FreeRADIUS now runs
         return $result;
     }

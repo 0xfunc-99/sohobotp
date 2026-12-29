@@ -573,6 +573,35 @@ $route = json_decode((string) file_get_contents($routeFile), true);
 check('export: restricted server and its allowed groups written', ['it-admins'] === ($route['restrict'][Radius::shortname($restrictedClient)] ?? null) && is_array($route['groups']));
 $radius->deleteClient($restrictedClient['id']);
 $radius->deleteGroup($restrictedGroup['id']);
+
+// --- promoted HA secondary: the RADIUS rules copied from the old primary are kept
+$haFile = Config::dataDir() . '/ha.json';
+$copied = ['enabled' => true, 'clients' => ['vpn-old' => 1], 'sohobotp' => ['carol' => 1, 'erin' => 1],
+    'restrict' => ['fw-old' => ['vpn-users'], 'pc-lost' => []], 'groups' => ['dave' => ['vpn-users']], 'at' => 1];
+file_put_contents($routeFile, json_encode($copied));
+file_put_contents($haFile, json_encode(['role' => 'promoted'])); // promoted by an older version: no flag
+$migration->set(['frank'], 'sohobotp', 'unit', 'test');
+$migration->set(['erin'], 'vip', 'unit', 'test');
+$migration->export();
+$route = json_decode((string) file_get_contents($routeFile), true);
+check('promoted: restrictions, lost computers and forwarding of the old primary kept', $copied['restrict'] === $route['restrict'] && ['vpn-old' => 1] === $route['clients'] && true === $route['enabled'], json_encode($route));
+check('promoted: a lost computer stays refused', "Auth-Type := Reject\n" === $run('carol', 'pc-lost'));
+check('promoted: users moved here are added to the copied list', isset($route['sohobotp']['carol'], $route['sohobotp']['frank']) && !isset($route['sohobotp']['erin']));
+check('promoted: user groups come from the live user list, not the old copy', !isset($route['groups']['dave']));
+touch($routeFile, time() - 600);
+check('promoted: the worker keeps refreshing the copied restrictions', $migration->refreshIfStale(300));
+$refused = $radius->apply();
+check('promoted: apply refused', !$refused['ok'] && str_contains($refused['output'], 'old primary') && $radius->state()['inherited']);
+file_put_contents($routeFile, '{damaged');
+check('promoted: a damaged copy is left alone, not replaced by an empty one', !$migration->export()['written'] && '{damaged' === file_get_contents($routeFile));
+$radius->apply(true); // no RADIUS helper here: the switch does not happen
+check('promoted: a failed switch keeps the copied configuration', Portal\Ha::radiusInherited());
+Portal\Ha::takeOverRadius();
+$migration->export();
+check('promoted: after the switch the portal\'s own servers count', !Portal\Ha::radiusInherited() && !isset(json_decode((string) file_get_contents($routeFile), true)['restrict']['pc-lost']));
+unlink($haFile);
+$migration->forget('frank');
+$migration->forget('erin');
 check('VIP: counts', 0 === $migration->counts()['sohobotp'] && 1 === $migration->counts()['vip']);
 file_put_contents($routeFile, '{damaged');
 check('route: a damaged routing file forwards nobody', '' === $run('bob', $sn));
