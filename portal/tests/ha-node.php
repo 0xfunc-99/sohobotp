@@ -5,7 +5,9 @@
  *   php ha-node.php join                                  B joins with /tmp/ha-code
  *   php ha-node.php add-user <name>                       on A: a user created after the pairing
  *   php ha-node.php check-replica <name>                  on B: is <name> in the local replica?
- *   php ha-node.php login <expect> [reuse]                on B: RADIUS login of ha.user (accepted|rejected)
+ *   php ha-node.php login <expect> [reuse]                on A or B: RADIUS login of ha.user (accepted|rejected)
+ *   php ha-node.php settings <when>                       on A or B: the primary's AD settings are intact and readable
+ *   php ha-node.php save-settings                         on B: save the engine settings (as any settings page does)
  *   php ha-node.php outsider <when>                       on B: ha.outsider (right code, user group not allowed) is refused
  *   php ha-node.php promote                               on B: primary gone, promote
  *   php ha-node.php after-promote                         on B: RADIUS rules kept, apply refused, worker refresh harmless
@@ -28,12 +30,21 @@ use Portal\Totp;
 use Portal\Users;
 use Portal\VipMigration;
 
+// AD settings of the primary, shared through the database (a test-only password)
+const AD_SERVER = 'dc1.example.test';
+const AD_PASSWORD = 'Test-only-bind-password';
+
 $failures = 0;
 function check(string $name, bool $ok, string $detail = ''): void
 {
     global $failures;
     $failures += $ok ? 0 : 1;
     echo ($ok ? 'ok   ' : 'FAIL ') . $name . ($ok || '' === $detail ? '' : "  [$detail]") . "\n";
+}
+/** primary, secondary or promoted: the same operation runs on both appliances. */
+function node_name(): string
+{
+    return (string) (new Ha())->state()['role'];
 }
 function seed_of(string $otpauth): string
 {
@@ -57,6 +68,10 @@ switch ($argv[1] ?? '') {
         $connection = Database::prepareLocal();
         $result = Database::migrate($connection, static fn () => null);
         check('primary: data moved to MariaDB on the appliance', $result['ok'], (string) $result['error']);
+        $e = MultiotpService::create(false);
+        $e->SetLdapDomainControllers(AD_SERVER);
+        $e->SetLdapServerPassword(AD_PASSWORD);
+        $e->WriteConfigData();
         MultiotpService::reset();
         $users = new Users();
         $created = $users->create(['user' => 'ha.user', 'display_name' => 'HA tester', 'group' => 'vpn-users', 'token_serial' => '']);
@@ -126,7 +141,19 @@ switch ($argv[1] ?? '') {
             file_put_contents('/tmp/ha-last-step', (string) $step);
         }
         $reply = RadiusClient::authenticate('127.0.0.1', 1812, trim((string) file_get_contents('/tmp/ha-secret')), 'ha.user', Totp::code($seed, $step), '127.0.0.20', 10);
-        check("secondary: RADIUS login " . ($argv[3] ?? 'new code') . " -> {$argv[2]}", $argv[2] === $reply['result'] || ('rejected' === $argv[2] && 'accepted' !== $reply['result']), json_encode($reply, JSON_INVALID_UTF8_SUBSTITUTE));
+        check(node_name() . ': RADIUS login ' . ($argv[3] ?? 'new code') . " -> {$argv[2]}", $argv[2] === $reply['result'] || ('rejected' === $argv[2] && 'accepted' !== $reply['result']), json_encode($reply, JSON_INVALID_UTF8_SUBSTITUTE));
+        break;
+
+    case 'settings':
+        $e = MultiotpService::create(false)->_config_data;
+        $when = node_name() . ' (' . ($argv[2] ?? '') . ')';
+        check("$when: Active Directory settings kept, password readable", AD_SERVER === $e['ldap_domain_controllers'] && AD_PASSWORD === $e['ldap_server_password'], (string) $e['ldap_domain_controllers']);
+        check("$when: engine key matches the settings", '' !== $e['encryption_hash'] && 'ERROR' !== $e['encryption_hash']);
+        check("$when: database certificate path is this appliance's own", ('secondary' === node_name()) === ('' !== $e['sql_ca_file']), (string) $e['sql_ca_file']);
+        break;
+
+    case 'save-settings':
+        check('secondary: settings saved', (bool) MultiotpService::create(false)->WriteConfigData(['force_write_needed' => true]));
         break;
 
     case 'outsider':

@@ -104,8 +104,9 @@ final class EngineKey
             $engine->SetEncryptionKey($new, false);
             $engine->SetEncryptionKeyFullPath($file);
             // forced: the engine skips the write when no value changed, and the passwords in the file
-            // would stay encrypted with the old key (unreadable from now on)
-            if (!$engine->WriteConfigData(['force_write_needed' => true])) {
+            // would stay encrypted with the old key (unreadable from now on). When adopting, only our
+            // settings file: the settings in the database are the primary's
+            if (!$engine->WriteConfigData(['force_write_needed' => true, 'file_only' => null !== $adopt])) {
                 throw new \RuntimeException('The engine settings could not be written with the new key.');
             }
             MultiotpService::reset();

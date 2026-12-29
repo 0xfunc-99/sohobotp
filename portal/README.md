@@ -452,6 +452,12 @@ the portal's own files.
   verified TLS copy from the primary, then replication (GTID, TLS, the primary's certificate
   pinned), read-only. Its engine uses the PRIMARY's database while the primary is up (TLS,
   pinned: engine setting `sql_ca_file`, all engine copies), because every login writes.
+  The engine settings in that database (AD server, passwords) are shared and stay the
+  primary's: joining asks the primary's portal for its engine key first (no answer: nothing is
+  changed) and writes only the secondary's own `multiotp.ini`; the database address, password
+  and `sql_ca_file` are never read from the shared settings. Before this fix, joining replaced
+  the primary's settings and stopped its logins: a pair made with an older version must be
+  set up again (check the Directory page of the primary).
   Every minute it copies the primary's RADIUS configuration (clients, Symantec VIP servers,
   routing file) from `portal/ha.php`: HMAC-authenticated request from the secondary's
   address only, answer encrypted with the pairing key (secretbox), applied by the RADIUS
@@ -469,8 +475,8 @@ the portal's own files.
 - Not copied to the secondary yet: administrators, computers, sign-in apps, websites, API keys
   and the other portal settings.
 - Point VPNs and other RADIUS devices to both appliances; allow TCP 3306 and 443 between
-  them. Test: `tests/run-ha-test.sh` (two appliances: join, replication of a new user, login
-  through the secondary, primary stopped, promotion, login, replay protection, user group restriction and RADIUS
+  them. Test: `tests/run-ha-test.sh` (two appliances: join, the primary's settings and logins
+  after it and after a restart, replication of a new user, login through the secondary, primary stopped, promotion, login, replay protection, user group restriction and RADIUS
   clients after). `SOHOBOTP_TEST_NET=172.16.88` picks another free /24 when Docker reports an
   address overlap, `SOHOBOTP_TEST_IMAGE` another image name.
 

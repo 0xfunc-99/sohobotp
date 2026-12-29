@@ -1000,7 +1000,7 @@ class Multiotp
           'text_token_challenge'       => "TEXT DEFAULT ''",
           'encryption_hash'             => "TEXT DEFAULT ''");
       $this->_sql_tables_index['config']   = '**';
-      $this->_sql_tables_ignore['config']  = '*backend_type*backend_type_validated*sql_server*sql_username*sql_password*sql_database*sql_schema*sql_config_table*';
+      $this->_sql_tables_ignore['config']  = '*backend_type*backend_type_validated*sql_server*sql_username*sql_password*sql_database*sql_schema*sql_config_table*sql_ca_file*';
      
       $this->_sql_tables_schema['ddns'] = array(
           'ddns_id'                    => "TEXT DEFAULT ''",

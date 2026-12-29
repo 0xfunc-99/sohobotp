@@ -189,6 +189,8 @@ final class Ha
             || !preg_match('{^https://}', (string) ($c['portal'] ?? '')) || !str_contains((string) ($c['ca'] ?? ''), 'BEGIN CERTIFICATE')) {
             throw new ValidationException('This is not a valid pairing code.');
         }
+        // asked first: without the primary's portal (engine key, RADIUS configuration) nothing is changed here
+        $payload = self::fetch($c['portal'], $c['key'], $error) ?? throw new ValidationException($error);
         $local = Database::prepareLocal();
         $dir = self::candidateDir();
         file_put_contents("$dir/primary-ca.pem", $c['ca']);
@@ -201,6 +203,8 @@ final class Ha
         }
         file_put_contents(self::engineCaFile(), $c['ca']);
         @chmod(self::engineCaFile(), 0644);
+        // the primary's key before its database: read with another key, its settings would be garbage
+        self::adoptKey($payload);
         self::engineTo($c['primary'], 'sohobotp', $c['app'], self::engineCaFile());
         $this->store->update(static function (array &$data) use ($c, $local): void {
             $data = ['role' => 'secondary', 'primary_ip' => $c['primary'], 'portal_url' => $c['portal'], 'key' => Crypto::encrypt($c['key']),
@@ -210,7 +214,11 @@ final class Ha
         $this->sync(true);
     }
 
-    /** Point the engine at a MariaDB (primary over TLS, or the local one after a promotion). */
+    /**
+     * Point the engine at a MariaDB (primary over TLS, or the local one after a promotion). Only this
+     * appliance's settings file is written: the settings in the database (AD server, passwords...) are
+     * shared, and ours would replace the primary's.
+     */
     private static function engineTo(string $host, string $user, string $password, string $caFile): void
     {
         $e = MultiotpService::create(false);
@@ -222,8 +230,41 @@ final class Ha
         $e->SetSqlPassword($password);
         $e->SetSqlDatabase('sohobotp');
         $e->SetSqlCaFile($caFile);
-        $e->WriteConfigData();
+        if (!$e->WriteConfigData(['force_write_needed' => true, 'file_only' => true])) {
+            throw new \RuntimeException('The engine settings could not be written.');
+        }
         MultiotpService::reset();
+    }
+
+    /** Use the primary's engine key (nothing to do when it is already ours). */
+    private static function adoptKey(array $payload): void
+    {
+        $key = (string) ($payload['engine_key'] ?? '');
+        if ('' !== $key && $key !== (string) EngineKey::current()) {
+            EngineKey::protect($key);
+        }
+    }
+
+    /** What the primary's portal/ha.php sends (key, RADIUS files), or null with the reason in $error. */
+    private static function fetch(string $portal, string $key, ?string &$error): ?array
+    {
+        $time = (string) time();
+        $ctx = stream_context_create(['http' => ['method' => 'GET', 'timeout' => 15, 'ignore_errors' => true,
+            'header' => "X-HA-Time: $time\r\nX-HA-Signature: " . hash_hmac('sha256', self::MAGIC . $time, $key) . "\r\n"],
+            // the answer is encrypted and authenticated with the pairing key: TLS only adds privacy
+            'ssl' => ['verify_peer' => false, 'verify_peer_name' => false]]);
+        $raw = @file_get_contents($portal . '/portal/ha.php', false, $ctx);
+        $answer = false === $raw ? null : json_decode($raw, true);
+        $box = is_array($answer) ? base64_decode((string) ($answer['box'] ?? ''), true) : false;
+        $plain = false === $box || strlen($box) <= SODIUM_CRYPTO_SECRETBOX_NONCEBYTES ? false
+            : sodium_crypto_secretbox_open(substr($box, SODIUM_CRYPTO_SECRETBOX_NONCEBYTES), substr($box, 0, SODIUM_CRYPTO_SECRETBOX_NONCEBYTES), hash('sha256', self::MAGIC . $key, true));
+        $payload = false === $plain ? null : json_decode($plain, true);
+        if (is_array($payload)) {
+            $error = '';
+            return $payload;
+        }
+        $error = false === $raw ? 'The primary portal does not answer.' : 'The primary refused the request or its answer could not be authenticated.';
+        return null;
     }
 
     /** Copy the primary's RADIUS configuration (secondary). Returns true when FreeRADIUS was updated. */
@@ -233,30 +274,13 @@ final class Ha
         if ('secondary' !== ($data['role'] ?? '')) {
             return false;
         }
-        $key = Crypto::decrypt((string) $data['key']);
-        $time = (string) time();
-        $ctx = stream_context_create(['http' => ['method' => 'GET', 'timeout' => 15, 'ignore_errors' => true,
-            'header' => "X-HA-Time: $time\r\nX-HA-Signature: " . hash_hmac('sha256', self::MAGIC . $time, $key) . "\r\n"],
-            // the answer is encrypted and authenticated with the pairing key: TLS only adds privacy
-            'ssl' => ['verify_peer' => false, 'verify_peer_name' => false]]);
-        $raw = @file_get_contents($data['portal_url'] . '/portal/ha.php', false, $ctx);
-        $error = '';
         $changed = false;
-        $answer = false === $raw ? null : json_decode($raw, true);
-        $box = is_array($answer) ? base64_decode((string) ($answer['box'] ?? ''), true) : false;
-        $plain = false === $box || strlen($box) <= SODIUM_CRYPTO_SECRETBOX_NONCEBYTES ? false
-            : sodium_crypto_secretbox_open(substr($box, SODIUM_CRYPTO_SECRETBOX_NONCEBYTES), substr($box, 0, SODIUM_CRYPTO_SECRETBOX_NONCEBYTES), hash('sha256', self::MAGIC . $key, true));
-        $payload = false === $plain ? null : json_decode($plain, true);
-        if (!is_array($payload)) {
-            $error = false === $raw ? 'The primary portal does not answer.' : 'The primary refused the request or its answer could not be authenticated.';
-        } else {
-            $engineKey = (string) ($payload['engine_key'] ?? '');
-            if ('' !== $engineKey && $engineKey !== (string) EngineKey::current()) {
-                try {
-                    EngineKey::protect($engineKey);
-                } catch (\Throwable $keyError) {
-                    $error = 'The primary\'s engine key could not be adopted: ' . $keyError->getMessage();
-                }
+        $payload = self::fetch((string) $data['portal_url'], Crypto::decrypt((string) $data['key']), $error);
+        if (null !== $payload) {
+            try {
+                self::adoptKey($payload);
+            } catch (\Throwable $keyError) {
+                $error = 'The primary\'s engine key could not be adopted: ' . $keyError->getMessage();
             }
             $hash = hash('sha256', $payload['clients'] . "\n" . $payload['vip']);
             if ($force || $hash !== ($data['last_sync_hash'] ?? '')) {
