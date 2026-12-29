@@ -16,7 +16,8 @@ defined('PORTAL_ROOT') || exit;
  * the settings at the key file (encryption_key_full_path), where the engine — also the copy run
  * by FreeRADIUS — reads it. Safe to run again: records already using the new key are skipped.
  *
- * The HA secondary adopts the primary's key (pairing code), because it reads the same database.
+ * The HA secondary adopts the primary's key, because it reads the same database: the records
+ * there already use that key, so only the secondary's own settings file is written again.
  */
 final class EngineKey
 {
@@ -71,14 +72,15 @@ final class EngineKey
                 throw new \RuntimeException('Cannot write the engine key file ' . $file . '.');
             }
 
-            // 2. every record: read with the old key, write with the new one
+            // 2. every record: read with the old key, write with the new one. Not when adopting: the
+            // records are the primary's, and reading them with our old key would write garbage back
             $kinds = [
                 'users'   => ['GetUsersList', static fn (\Multiotp $e, string $id): bool => (bool) $e->ReadUserData($id, false, true), static fn (\Multiotp $e): bool => (bool) $e->WriteUserData(false, false)],
                 'tokens'  => ['GetTokensList', static fn (\Multiotp $e, string $id): bool => (bool) $e->ReadTokenData($id), static fn (\Multiotp $e): bool => (bool) $e->WriteTokenData()],
                 'devices' => ['GetDevicesList', static fn (\Multiotp $e, string $id): bool => (bool) $e->ReadDeviceData($id), static fn (\Multiotp $e): bool => (bool) $e->WriteDeviceData(['with_radius_update' => false])],
                 'groups'  => ['GetGroupsList', static fn (\Multiotp $e, string $id): bool => (bool) $e->ReadGroupData($id), static fn (\Multiotp $e): bool => (bool) $e->WriteGroupData()],
             ];
-            foreach ($kinds as $kind => [$list, $read, $write]) {
+            foreach (null === $adopt ? $kinds : [] as $kind => [$list, $read, $write]) {
                 $engine->SetEncryptionKey($old, false);
                 foreach (array_filter(explode("\t", trim((string) $engine->$list())), 'strlen') as $id) {
                     $engine->SetEncryptionKey($old, false);
@@ -101,7 +103,9 @@ final class EngineKey
             // 3. the settings, with the key file location (read before anything else by every engine)
             $engine->SetEncryptionKey($new, false);
             $engine->SetEncryptionKeyFullPath($file);
-            if (!$engine->WriteConfigData()) {
+            // forced: the engine skips the write when no value changed, and the passwords in the file
+            // would stay encrypted with the old key (unreadable from now on)
+            if (!$engine->WriteConfigData(['force_write_needed' => true])) {
                 throw new \RuntimeException('The engine settings could not be written with the new key.');
             }
             MultiotpService::reset();
