@@ -179,6 +179,21 @@ final class SelfEnrol
         });
     }
 
+    /**
+     * The user is gone, or new: a set-up recorded for an earlier user of this name says nothing
+     * about them (it would refuse the first code of the new user, who could then not sign in).
+     */
+    public function forget(string $user): void
+    {
+        $key = self::key($user);
+        $data = $this->store->read();
+        if (isset($data['users'][$key]) || isset($data['resets'][$key])) {
+            $this->store->update(static function (array &$data) use ($key): void {
+                unset($data['users'][$key], $data['resets'][$key]);
+            });
+        }
+    }
+
     /** An administrator lets this user set up a code again (new phone). */
     public function allowAgain(string $user): void
     {

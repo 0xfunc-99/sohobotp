@@ -1548,6 +1548,18 @@ check('local sign-in set-up: right first code: SohobOTP user created with the se
     && str_starts_with((string) $svcUser['display_name'], 'svc-print on ') && strtolower(bin2hex($svcSeed)) === strtolower((string) $engine->GetUserTokenSeed()), json_encode($ans));
 [$st, $ans] = $cpEnrol($cpSecret, ['step' => 'start', 'user' => 'svc-print', 'password' => '', 'local' => true]);
 check('local sign-in set-up: only once (no new QR code afterwards)', 'not_needed' === ($ans['status'] ?? ''));
+// deleted by an administrator, then the same Windows name again (a computer installed from scratch)
+Portal\MultiotpService::reset();
+(new Portal\Users())->delete('svc-print');
+[$st, $ans] = $cpEnrol($cpSecret, ['step' => 'start', 'user' => 'svc-print', 'password' => '', 'local' => true]);
+$svcSeed2 = base32_decode((string) ($ans['secret'] ?? ''));
+$svcStep = null;
+[$st, $ans] = $cpEnrol($cpSecret, ['step' => 'confirm', 'user' => 'svc-print', 'code' => next_code($svcSeed2, $svcStep)]);
+Portal\MultiotpService::reset();
+$engine = Portal\MultiotpService::get();
+$engine->SetUser('svc-print');
+check('local sign-in set-up: a user deleted in the portal can set up a new code', 'done' === ($ans['status'] ?? '') && $svcSeed2 !== $svcSeed
+    && strtolower(bin2hex($svcSeed2)) === strtolower((string) $engine->GetUserTokenSeed()), json_encode($ans));
 $auditText = (string) file_get_contents(Portal\Config::auditFile());
 check('local sign-in set-up: audited (user created via the sign-in screen)', str_contains($auditText, 'sign-in screen (local account)') && str_contains($auditText, 'local (password checked by the computer)'));
 $admin->get('/portal/index.php?r=endpoint-group&id=' . $endpointGroupId);

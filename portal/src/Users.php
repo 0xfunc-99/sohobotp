@@ -356,6 +356,7 @@ final class Users
         if (!$created) {
             throw new \RuntimeException('SohobOTP could not create the user.');
         }
+        (new SelfEnrol())->forget($user); // left by a user of this name deleted outside the portal
         $this->engine->SetUser($user);
         $this->engine->SetUserDisplayName(trim((string) ($input['display_name'] ?? '')));
         $this->engine->WriteUserData();
@@ -417,6 +418,7 @@ final class Users
         if (!$this->engine->DeleteUser($user, true)) {
             throw new \RuntimeException('SohobOTP could not delete the user.');
         }
+        (new SelfEnrol())->forget($user);
     }
 
     /** New random TOTP seed; returns the otpauth:// URI to show once as a QR code. */
