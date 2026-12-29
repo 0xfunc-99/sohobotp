@@ -8,6 +8,9 @@ endpoint group, and reports inventory and the result. Protocol:
 
 ## Install
 
+Step by step, for each kind of computer:
+[portal/docs/install-agents.md](../portal/docs/install-agents.md).
+
 Simplest: the portal's **Download agent** page gives an agent with the portal address, a new
 enrolment token, the pin and the CA certificate built in. Run it on the machine: `install`
 with no options (Windows: double-click). The settings sit at the end of the downloaded file
@@ -106,7 +109,7 @@ users. A computer that stays **Offline** in the portal deserves a look.
 | File | Content |
 |---|---|
 | `/etc/pam.d/sshd`, `sudo`, `login`, `su` (as the policy says) | two lines added after the password step: a marker and `auth include sohobotp-2fa`. On RHEL an `auth include system-auth` step becomes `auth substack system-auth` (its `sufficient pam_unix` would otherwise end the stack before the code); the original line is kept in the marker and restored |
-| `/etc/pam.d/sohobotp-2fa` | exclusions (root always; users; groups) that skip **only** the code, then `pam_radius_auth.so ... prompt=code force_prompt` |
+| `/etc/pam.d/sohobotp-2fa` | exclusions (root always; users; groups) that skip **only** the code, then (policy *Let users set up their code at sign-in*) `pam_exec.so ... sohobotp-agent pam-setup`, which shows the QR code to an account without a code, then `pam_radius_auth.so ... prompt=code force_prompt` |
 | `/etc/pam_radius_auth.conf` (Debian/Ubuntu), `/etc/pam_radius.conf` (RHEL/Rocky 9) or `/etc/raddb/server` (older RHEL) | RADIUS servers and this machine's own secret, root 0600; a pre-existing file is kept as `.sohobotp-orig` |
 | `/etc/ssh/sshd_config.d/00-sohobotp.conf` (sorts first: sshd keeps the first value, and RHEL's `50-redhat.conf` turns keyboard-interactive off) | `KbdInteractiveAuthentication yes`, `PasswordAuthentication no` (passwords go through PAM so the code is asked), optional `AuthenticationMethods publickey,keyboard-interactive` |
 

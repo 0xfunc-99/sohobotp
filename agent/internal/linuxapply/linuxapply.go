@@ -30,6 +30,7 @@ const (
 	// sshd keeps the FIRST value it reads: the drop-in must sort before the distribution's own
 	// (RHEL's 50-redhat.conf sets ChallengeResponseAuthentication no).
 	sshDropIn       = "/etc/ssh/sshd_config.d/00-sohobotp.conf"
+	agentPath       = "/usr/local/sbin/sohobotp-agent"
 	legacySSHDropIn = "/etc/ssh/sshd_config.d/50-sohobotp.conf"
 )
 
@@ -183,13 +184,22 @@ func ModuleFile(p *protocol.LinuxPolicy, radiusFile string) string {
 			skip = append(skip, "user in "+strings.Join(users, ":")+" service in "+strings.Join(append([]string{svc}, companions[svc]...), ":"))
 		}
 	}
+	steps := 1 // lines after the exclusions: every exclusion must jump over all of them
+	if p.EnrolAtSignin {
+		steps = 2
+	}
 	var b strings.Builder
 	b.WriteString(managedHeader + "\n")
 	b.WriteString("# Asks for the SohobOTP code after the normal password. Excluded users and groups\n")
 	b.WriteString("# skip only the code line: they still need their normal password.\n")
 	for i, cond := range skip {
-		// jump over the remaining exclusion lines and the pam_radius line, to the end of this file
-		fmt.Fprintf(&b, "auth [success=%d default=ignore] pam_succeed_if.so quiet %s\n", len(skip)-i, cond)
+		// jump over the remaining exclusion lines and the steps below, to the end of this file
+		fmt.Fprintf(&b, "auth [success=%d default=ignore] pam_succeed_if.so quiet %s\n", len(skip)-i-1+steps, cond)
+	}
+	if p.EnrolAtSignin {
+		// shows the QR code to an account without a code (package pamsetup). default=ignore:
+		// whatever it answers, it can neither let anyone in nor keep anyone out.
+		b.WriteString("auth [default=ignore] pam_exec.so quiet seteuid expose_authtok stdout " + agentPath + " pam-setup\n")
 	}
 	// force_prompt: always ask for the code; without it pam_radius re-sends the password
 	// typed for the previous module (seen with libpam-radius-auth 2.0.0).

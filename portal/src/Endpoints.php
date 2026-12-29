@@ -41,6 +41,7 @@ final class Endpoints
             'excluded_groups'  => 'mfa-breakglass',
             'ssh_keys_need_code' => true,
             'require_message_authenticator' => false,
+            'enrol_at_signin'  => false, // accounts without a SohobOTP user set up their code at the first sign-in (LinuxEnrol)
         ],
         'windows' => [
             'cpus_logon'       => '0e',
@@ -303,6 +304,7 @@ final class Endpoints
                 'excluded_groups'  => $names('linux_excluded_groups', 'Excluded groups'),
                 'ssh_keys_need_code' => $flag('linux_ssh_keys_need_code'),
                 'require_message_authenticator' => $flag('linux_require_message_authenticator'),
+                'enrol_at_signin'  => $flag('linux_enrol_at_signin'),
             ],
             'windows' => [
                 'cpus_logon'       => $mode('win_cpus_logon'),
@@ -610,6 +612,23 @@ final class Endpoints
         });
         (new VipMigration())->export(); // RADIUS: reject or accept the computer's logins again
         return self::public($endpoint);
+    }
+
+    /** The computer reported this local account (agent inventory): only those get a code set up at sign-in. */
+    public static function reportsLocalAccount(array $endpoint, string $username): bool
+    {
+        foreach ((array) ($endpoint['inventory']['accounts'] ?? []) as $account) {
+            if ('local' === ($account['kind'] ?? '') && mb_strtolower((string) ($account['name'] ?? '')) === $username) {
+                return '' !== $username && null === Users::validateName($username);
+            }
+        }
+        return false;
+    }
+
+    /** The agent's public encryption key (raw): answers only this agent can read are sealed for it. */
+    public function boxKey(string $id): string
+    {
+        return (string) base64_decode((string) (self::endpointStore($id)->read()['box_key'] ?? ''), true);
     }
 
     public static function isLost(array $endpoint): bool
@@ -1417,7 +1436,7 @@ final class Endpoints
                 ]),
                 'excluded_groups' => $split($l['excluded_groups']),
                 'ssh_keys_need_code' => $l['ssh_keys_need_code'],
-            ], ['radius_secret' => $secret], ''];
+            ] + ($l['enrol_at_signin'] ? ['enrol_at_signin' => true] : []), ['radius_secret' => $secret], ''];
         }
         $w = $p['windows'];
         return [[

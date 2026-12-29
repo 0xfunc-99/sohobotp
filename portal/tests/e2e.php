@@ -2276,5 +2276,89 @@ $helper->get('/portal/index.php?r=agent-download');
 $helper->post('/portal/index.php?r=agent-download', $linkForm + ['link' => 'linux/amd64/deb']);
 check('install link: not for the help desk role', !str_contains($helper->body, 'get.php?k='), (string) $helper->status);
 
+// ---------------------------------------------------------------- Linux accounts set up their code at the first sign-in
+$lxEndpoints = new Portal\Endpoints();
+$lxForm = Portal\Endpoints::policyToInput($lxEndpoints->group($endpointGroupId)['policy']);
+$lxRadius = (new Portal\Radius())->saveGroup(null, ['name' => 'Linux QR servers', 'cache_timeout' => '3600']);
+$lxForm = ['name' => 'Linux QR', 'linux_enabled' => '1', 'linux_radius_group_id' => $lxRadius['id'], 'linux_radius_servers' => '', 'agent_version' => ''] + $lxForm;
+$lxGroup = $lxEndpoints->saveGroup(null, $lxForm);
+[, $lxToken] = $lxEndpoints->createToken($lxGroup['id'], 'e2e linux qr', 1, 2, 'e2e');
+$lxMachine = static function (string $name, string $ip) use ($agentCall, $agentHttp, $lxToken): array {
+    $sim = new AgentSim();
+    $agentHttp->bind = $ip;
+    $inv = ['hostname' => $name, 'os' => 'linux', 'agent_version' => '0.3.6', 'accounts' => array_map(static fn (string $u): array => ['name' => $u, 'kind' => 'local'], ['root', 'lina', 'nour', 'Lina2', 'alice'])];
+    $sim->id = $agentCall('enroll', $sim->enrollRequest($lxToken, $inv))['endpoint_id'] ?? null;
+    $agentCall('checkin', ['inventory' => $inv, 'applied' => ['version' => 0, 'status' => 'none', 'error' => '', 'at' => null]], $sim);
+    return [$sim, $ip];
+};
+$lxAsk = static function (array $machine, string $user) use ($agentCall, $agentHttp): array {
+    $agentHttp->bind = $machine[1];
+    $reply = $agentCall('enrol', ['user' => $user], $machine[0]);
+    if (isset($reply['sealed'])) {
+        $reply += (array) json_decode((string) sodium_crypto_box_seal_open((string) base64_decode($reply['sealed'], true), $machine[0]->box), true);
+    }
+    Portal\MultiotpService::reset();
+    return $reply;
+};
+$lxA = $lxMachine('lx-a', '127.0.0.31');
+$lxB = $lxMachine('lx-b', '127.0.0.32');
+$reply = $lxAsk($lxA, 'lina');
+check('Linux QR: off unless the policy allows it', 'not_needed' === ($reply['status'] ?? '') && !(new Portal\Users())->exists('lina'), json_encode($reply));
+$admin->get('/portal/index.php?r=endpoint-group&id=' . $lxGroup['id']);
+check('Linux QR: the switch is on the computer policy page', str_contains($admin->body, 'name="linux_enrol_at_signin"'));
+$lxPost = array_filter(['linux_enrol_at_signin' => '1'] + $lxForm, static fn ($v): bool => false !== $v);
+$admin->post('/portal/index.php?r=endpoint-group&id=' . $lxGroup['id'], $lxPost);
+check('Linux QR: switched on', true === Portal\Endpoints::effectivePolicy((new Portal\Endpoints())->group($lxGroup['id'])['policy'])['linux']['enrol_at_signin'], (string) $admin->status);
+$agentHttp->bind = '127.0.0.31';
+$reply = $agentCall('checkin', ['applied' => ['version' => 0, 'status' => 'none', 'error' => '', 'at' => null]], $lxA[0]);
+$lxConfig = $lxA[0]->openConfig($reply['config'] ?? [], $portalKeyHttp, 0, 'linux');
+check('Linux QR: in the policy sent to the agent', true === ($lxConfig['policy']['enrol_at_signin'] ?? null));
+$agentCall('enrol', ['user' => 'lina']);
+check('Linux QR: an unsigned request is refused', in_array($agentHttp->status, [400, 401], true) && !(new Portal\Users())->exists('lina'), (string) $agentHttp->status);
+foreach (['ghost' => 'an account the computer did not report', 'alice' => 'a name that already has a SohobOTP user', 'Lina2' => 'a name with capital letters'] as $name => $what) {
+    $reply = $lxAsk($lxA, $name);
+    check("Linux QR: nothing for $what", ['status' => 'not_needed'] === $reply, json_encode($reply));
+}
+$first = $lxAsk($lxA, 'lina');
+$lxSeed = base32_decode((string) ($first['secret'] ?? ''));
+check('Linux QR: a reported account without a code gets it, sealed for its agent, and its user exists', 'scan' === ($first['status'] ?? '') && 20 === strlen($lxSeed)
+    && 37 >= count((array) ($first['qr'] ?? [])) && (new Portal\Users())->exists('lina') && !str_contains($agentHttp->body, (string) ($first['secret'] ?? 'none')), json_encode($first));
+check('Linux QR: the next sign-in gets the same code', ($lxAsk($lxA, 'lina')['secret'] ?? '') === $first['secret']);
+check('Linux QR: another computer does not get to see it', ['status' => 'not_needed'] === $lxAsk($lxB, 'lina'));
+$lxStep = null;
+$engine = Portal\MultiotpService::get();
+$engine->SetUser('lina');
+$result = $engine->CheckToken(next_code($lxSeed, $lxStep));
+Portal\MultiotpService::reset();
+check('Linux QR: the first code is accepted by the engine', 0 === $result, (string) $result);
+check('Linux QR: no QR code any more after the first right code, even before the worker ran', ['status' => 'not_needed'] === $lxAsk($lxA, 'lina'));
+$lxAsk($lxA, 'nour');
+Portal\LinuxEnrol::settle();
+check('Linux QR: worker records the finished set-up, leaves the open one', null !== (new Portal\SelfEnrol())->record('lina') && null === (new Portal\SelfEnrol())->record('nour') && (new Portal\Users())->exists('nour'));
+Portal\LinuxEnrol::settle(time() + Portal\LinuxEnrol::LIFETIME + 5);
+Portal\MultiotpService::reset();
+check('Linux QR: a set-up nobody finished is removed, the finished user stays', !(new Portal\Users())->exists('nour') && (new Portal\Users())->exists('lina'));
+// an administrator gives the user another code while the set-up is open: the user is the administrator's now
+$lxAsk($lxA, 'nour');
+(new Portal\Users())->enrollSoftwareToken('nour');
+Portal\MultiotpService::reset();
+check('Linux QR: never after an administrator changed the user', ['status' => 'not_needed'] === $lxAsk($lxA, 'nour'));
+Portal\LinuxEnrol::settle(time() + Portal\LinuxEnrol::LIFETIME + 5);
+Portal\MultiotpService::reset();
+check('Linux QR: and that user is not removed', (new Portal\Users())->exists('nour'));
+(new Portal\Users())->delete('nour');
+(new Portal\Radius())->saveGroup($lxRadius['id'], ['name' => 'Linux QR servers', 'cache_timeout' => '3600', 'allowed_groups' => 'admins']);
+check('Linux QR: nobody gets one where only some user groups may sign in', ['status' => 'not_needed'] === $lxAsk($lxA, 'nour') && !(new Portal\Users())->exists('nour'));
+$lxText = implode("\n", array_column(Portal\AgentLog::of((string) $lxA[0]->id), 'text'));
+check('Linux QR: activity log gives the reasons', str_contains($lxText, 'lina: QR code shown') && str_contains($lxText, 'lina: authenticator set up') && str_contains($lxText, 'nour: set-up not finished') && str_contains($lxText, 'only some user groups'), $lxText);
+$auditText = (string) file_get_contents(Portal\Config::auditFile());
+check('Linux QR: audited, never with the key', str_contains($auditText, 'Linux sign-in (set-up started)') && str_contains($auditText, '"via":"Linux sign-in"')
+    && !str_contains($auditText, str_replace(' ', '', $first['secret'])) && !str_contains($auditText, bin2hex($lxSeed)) && !str_contains((string) file_get_contents(Portal\Config::dataDir() . '/linux-enrol.json'), bin2hex($lxSeed)));
+$admin->get('/portal/index.php?r=endpoint&id=' . $lxA[0]->id);
+check('Linux QR: the computer page says who sets up a code at the first Linux sign-in', str_contains($admin->body, 'at the first Linux sign-in'));
+$agentHttp->bind = $windows->id !== null ? '127.0.0.5' : null;
+$agentCall('enrol', ['user' => 'lina'], $windows);
+check('Linux QR: refused for a Windows computer', 403 === $agentHttp->status, (string) $agentHttp->status);
+
 echo "\n" . ($count - $failures) . "/$count checks passed\n";
 exit($failures > 0 ? 1 : 0);

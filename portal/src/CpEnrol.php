@@ -112,7 +112,7 @@ final class CpEnrol
                 // password check), so it must never set the code of a SohobOTP user that already
                 // exists, e.g. one an administrator created and whose QR code is not used yet: a
                 // compromised computer could then take over that user's code everywhere.
-                if (empty($policy['enrol_local']) || !self::reportedLocalAccount($endpoint, $username) || null !== $user) {
+                if (empty($policy['enrol_local']) || !Endpoints::reportsLocalAccount($endpoint, $username) || null !== $user) {
                     $reply(['status' => 'not_needed'], match (true) { // the normal sign-in decides
                         empty($policy['enrol_local']) => 'the computer policy does not allow it for local Windows accounts',
                         null !== $user => 'a SohobOTP user of this name already exists',
@@ -204,23 +204,12 @@ final class CpEnrol
         $reply(['status' => 'done']);
     }
 
-    /** The computer reported this local account (agent inventory): only those may be created. */
-    private static function reportedLocalAccount(array $endpoint, string $username): bool
-    {
-        foreach ((array) ($endpoint['inventory']['accounts'] ?? []) as $account) {
-            if ('local' === ($account['kind'] ?? '') && mb_strtolower((string) ($account['name'] ?? '')) === $username) {
-                return '' !== $username && null === Users::validateName($username);
-            }
-        }
-        return false;
-    }
-
     /** QR code modules as rows of "0"/"1" (dark = 1), drawn by the sign-in screen. */
-    public static function matrix(string $text): array
+    public static function matrix(string $text, string $type = 'qr-m'): array
     {
         MultiotpService::get(); // loads the bundled barcode generator
         $encode = new \ReflectionMethod(\barcode_generator::class, 'dispatch_encode');
-        $code = $encode->invoke(new \barcode_generator(), 'qr-m', $text, []);
+        $code = $encode->invoke(new \barcode_generator(), $type, $text, []);
         $rows = [];
         foreach ($code['b'] as $row) {
             $rows[] = implode('', array_map(static fn ($bit): string => $bit ? '1' : '0', $row));

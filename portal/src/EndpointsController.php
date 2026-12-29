@@ -165,11 +165,11 @@ final class EndpointsController extends Controller
             'radiusClient' => $radiusClient,
             'accounts' => $endpoints->accountsView($endpoint),
             'promptsOn' => '3' !== substr((string) (Endpoints::effectivePolicy($endpoints->group($endpoint['group_id'])['policy'] ?? [])['windows']['cpus_credui'] ?? '3e'), 0, 1),
-            // accounts without a SohobOTP user that set up their code with the QR at the Windows sign-in screen
-            'qrSetup' => (static function (array $w, bool $windows): array {
-                $on = $windows && !empty($w['enrol_at_signin']);
-                return ['domain' => $on, 'local' => $on && !empty($w['enrol_local'])];
-            })(Endpoints::effectivePolicy($endpoints->group($endpoint['group_id'])['policy'] ?? [])['windows'], 'windows' === $endpoint['os']),
+            // accounts without a SohobOTP user that set up their code with the QR at their first sign-in
+            'qrSetup' => (static function (array $p, string $os): array {
+                $on = !empty($p[$os]['enrol_at_signin']);
+                return ['domain' => $on && 'windows' === $os, 'local' => $on && ('linux' === $os || !empty($p['windows']['enrol_local']))];
+            })(Endpoints::effectivePolicy($endpoints->group($endpoint['group_id'])['policy'] ?? []), 'linux' === $endpoint['os'] ? 'linux' : 'windows'),
             'canManage' => $this->can('endpoints.manage'),
             'canCreateUsers' => $this->can('users.manage'),
             'tamper' => $endpoints->tamperState($endpoint),
@@ -240,7 +240,7 @@ final class EndpointsController extends Controller
             } catch (ValidationException $invalid) {
                 $error = $invalid->getMessage();
                 $input = array_merge($input, array_map(static fn ($v) => is_array($v) ? $v : (string) $v, $_POST));
-                foreach (['tamper_protection', 'linux_enabled', 'linux_ssh_keys_need_code', 'linux_require_message_authenticator', 'win_cache_enabled', 'win_enrol_at_signin', 'win_enrol_local', 'win_signin_auto', 'win_upn_format', 'win_without2fa', 'win_two_step_hide_otp', 'win_two_step_send_password'] as $flag) {
+                foreach (['tamper_protection', 'linux_enabled', 'linux_ssh_keys_need_code', 'linux_require_message_authenticator', 'linux_enrol_at_signin', 'win_cache_enabled', 'win_enrol_at_signin', 'win_enrol_local', 'win_signin_auto', 'win_upn_format', 'win_without2fa', 'win_two_step_hide_otp', 'win_two_step_send_password'] as $flag) {
                     $input[$flag] = !empty($_POST[$flag]);
                 }
                 $input['linux_services'] = (array) ($_POST['linux_services'] ?? []);

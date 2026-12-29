@@ -169,6 +169,7 @@ Payload:
 | `excluded_users` | `[string]` | never asked for a code (`root` always added by the agent) |
 | `excluded_groups` | `[string]` | group members never asked for a code (break-glass) |
 | `ssh_keys_need_code` | bool | SSH public-key logins also need the code (`AuthenticationMethods publickey,keyboard-interactive`) |
+| `enrol_at_signin` | bool, only sent when true | an account without a SohobOTP user gets a QR code at its first sign-in (section 7; agent 0.3.6) |
 
 Secret: `radius_secret` (this endpoint's RADIUS shared secret).
 
@@ -282,3 +283,27 @@ The refusals do not need the agent:
 
 A Windows computer that never reaches the portal again can use its offline copy until it
 expires (policy "offline cache days").
+
+## 7. QR code at a Linux sign-in: `a=enrol`
+
+Agent 0.3.6, policy `enrol_at_signin`. PAM runs `sohobotp-agent pam-setup` (`pam_exec`, as root)
+after the password step and before the code step, with `[default=ignore]`: it can neither let
+anyone in nor keep anyone out. It asks the portal only for a local account other than root,
+after checking the typed password again with `unix_chkpwd` (on some distributions PAM goes on after
+a wrong password), and not where the PAM files use `pam_faillock` or `pam_tally`.
+
+Request (signed): `{"user": "dina"}`. Answer: `{"status": "not_needed"}`, or
+
+```json
+{"status": "scan", "sealed": "<base64 crypto_box_seal for the endpoint's box key>"}
+```
+
+Sealed content: `{"user": "dina", "secret": "ABCD EFGH ...", "qr": ["1011...", ...]}` (rows of the
+QR code, dark = 1).
+
+The portal answers `scan` only for an account the computer reported (inventory) whose name has no
+SohobOTP user. It creates the user at once, because the first code then arrives over RADIUS like
+any other. Until a code was accepted, the same computer gets the same QR code again; after 30
+minutes without one the worker removes the user. A user that existed before, or that an
+administrator changed meanwhile, is never touched. Nothing is offered where the RADIUS server group
+allows only some user groups or forwards to Symantec VIP.

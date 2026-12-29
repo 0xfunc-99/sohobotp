@@ -184,6 +184,20 @@ auth required pam_radius_auth.so conf=/etc/pam_radius_auth.conf prompt=code forc
 	}
 }
 
+func TestModuleFileSetupAtSignin(t *testing.T) {
+	p := policy()
+	p.EnrolAtSignin = true
+	got := ModuleFile(p, "/etc/pam_radius_auth.conf")
+	want := `auth [success=3 default=ignore] pam_succeed_if.so quiet user in root:deploy
+auth [success=2 default=ignore] pam_succeed_if.so quiet user ingroup mfa-breakglass
+auth [default=ignore] pam_exec.so quiet seteuid expose_authtok stdout /usr/local/sbin/sohobotp-agent pam-setup
+auth required pam_radius_auth.so conf=/etc/pam_radius_auth.conf prompt=code force_prompt
+`
+	if !strings.HasSuffix(got, "\n"+want) {
+		t.Fatalf("module file:\n%s\nwant at the end:\n%s", got, want)
+	}
+}
+
 func TestRadiusConf(t *testing.T) {
 	p := policy()
 	p.RadiusServers = append(p.RadiusServers, protocol.RadiusServer{Host: "2001:db8::5", Port: 1812})

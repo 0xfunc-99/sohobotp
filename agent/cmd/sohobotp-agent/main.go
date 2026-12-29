@@ -29,6 +29,7 @@ import (
 	"multiotp-portal/agent/internal/agent"
 	"multiotp-portal/agent/internal/bundle"
 	"multiotp-portal/agent/internal/inventory"
+	"multiotp-portal/agent/internal/pamsetup"
 	"multiotp-portal/agent/internal/protocol"
 	"multiotp-portal/agent/internal/release"
 	"multiotp-portal/agent/internal/state"
@@ -88,6 +89,8 @@ func main() {
 				err = agent.SaveBootstrapToken(os.Args[2])
 			}
 		}
+	case "pam-setup": // run by PAM during a Linux sign-in: QR code for an account without a code
+		err = pamSetup()
 	case "selftest": // run on a downloaded release before it replaces the running agent
 		err = selftest(os.Args[2:])
 	case "forget": // run by the Windows MSI on uninstall: the next install enrols afresh
@@ -111,6 +114,16 @@ func main() {
 		fmt.Fprintln(os.Stderr, "sohobotp-agent:", err)
 		os.Exit(1)
 	}
+}
+
+// pamSetup never prints an error for the person signing in: the code step that follows decides.
+func pamSetup() error {
+	return pamsetup.Run(pamsetup.Env{
+		Getenv:        os.Getenv,
+		ReadFile:      os.ReadFile,
+		CheckPassword: pamsetup.CheckPassword,
+		Ask:           agent.AskEnrol,
+	}, os.Stdin, os.Stdout)
 }
 
 func usage() {

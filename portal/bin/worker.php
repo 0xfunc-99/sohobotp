@@ -128,6 +128,8 @@ function tick(): void
     if (timed('RADIUS routing refresh', static fn (): bool => (new Portal\VipMigration())->refreshIfStale(300))) {
         log_line('RADIUS routing file refreshed (user group restrictions)');
     }
+    // codes set up at a Linux sign-in: keep the finished ones, remove the abandoned ones
+    timed('Linux sign-in set-ups', static fn () => Portal\LinuxEnrol::settle());
     // install links: expired ones carry a usable enrolment token until their file is deleted
     timed('install links cleanup', static fn () => Portal\AgentLinks::cleanup(time()));
     timed('high availability', static function (): void {

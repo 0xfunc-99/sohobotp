@@ -121,6 +121,14 @@ client per-user
 check "portal: bob ticked again" "portal exempt none | grep -q saved"
 check "agent applies it" "agent run --once | grep -q 'version [0-9]*, applied'"
 
+echo "== QR code at the first sign-in"
+docker exec "$CLI" sh -c 'for u in dina omar; do useradd -m -s /bin/bash "$u" && echo "$u:$u-Local-Pass-1" | chpasswd; done'
+check "portal policy: users set up their code at sign-in" "portal policy qr | grep -q 'policy saved'"
+check "agent applies it" "agent run --once | grep -q 'version [0-9]*, applied' && docker exec $CLI grep -q pam-setup /etc/pam.d/sohobotp-2fa"
+client qr
+check "portal: dina set up, omar in progress" "portal setups | grep -q 'dina=user,done omar=user,open'"
+check "portal: an unfinished set-up is removed after its time, a finished one stays" "portal setups expire | grep -q 'dina=user,done omar=none,open'"
+
 echo "== policy change from the portal: SSH only"
 check "portal policy changed to SSH only" "portal policy ssh-only | grep -q 'policy saved'"
 check "agent picks up the new version" "agent run --once | grep -q 'version [0-9]*, applied'"

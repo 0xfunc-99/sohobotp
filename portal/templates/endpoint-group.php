@@ -73,6 +73,8 @@
       <small>Keep a local break-glass group so a RADIUS outage cannot lock everyone out.</small></label>
     <label class="choice"><input type="checkbox" name="linux_ssh_keys_need_code" value="1"<?= $on('linux_ssh_keys_need_code') ?>><span>SSH key logins also need the code</span></label>
     <label class="choice"><input type="checkbox" name="linux_require_message_authenticator" value="1"<?= $on('linux_require_message_authenticator') ?>><span>Require Message-Authenticator from these machines (only if all have pam_radius 2.0.1 or later)</span></label>
+    <label class="choice"><input type="checkbox" name="linux_enrol_at_signin" value="1"<?= $on('linux_enrol_at_signin') ?>>
+      <span><strong>Let users set up their code at sign-in</strong>: a local account of the computer without a SohobOTP user sees a QR code in its terminal (for example PuTTY) after typing the right password, scans it and types the first code. Its SohobOTP user is created then, and removed again if no right code is typed within <?= intdiv(Portal\LinuxEnrol::LIFETIME, 60) ?> minutes. Never for a name that already has a SohobOTP user. Until a user has done this, their password alone is enough to set up the code: turn it off once everyone has a code. Needs agent <?= e(Portal\LinuxEnrol::MIN_AGENT) ?> or later.</span></label>
   </fieldset>
 
   <fieldset>

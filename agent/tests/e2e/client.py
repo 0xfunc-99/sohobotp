@@ -7,7 +7,7 @@ Each check prints "ok   name" or "FAIL name  [detail]"; the exit code is the num
 failures. TOTP codes are computed here; a code is never reused (the portal refuses replays),
 so the helper waits for the next 30-second step when needed.
 """
-import hashlib, hmac, json, os, struct, subprocess, sys, time
+import base64, hashlib, hmac, json, os, re, struct, subprocess, sys, time
 
 import pexpect
 
@@ -65,6 +65,33 @@ def ssh_login(user, password, otp):
         return False, "timeout: " + str(child.before)
 
 
+def ssh_setup(user, password, answer):
+    """SSH sign-in of an account without a code: (signed in, text shown before the code, key in it)."""
+    child = pexpect.spawn("ssh", ["-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+                                  "-o", "PubkeyAuthentication=no", "-o", "PreferredAuthentications=keyboard-interactive",
+                                  "-o", "NumberOfPasswordPrompts=1", user + "@localhost", "echo", "LOGIN-OK-" + user],
+                          encoding="utf-8", timeout=40, env=dict(os.environ, LC_ALL="C.UTF-8"), dimensions=(24, 80))
+    text, key = "", ""
+    try:
+        child.expect("(?i)password:")
+        child.sendline(password)
+        i = child.expect(["(?i)code: ?$", "(?i)denied", pexpect.EOF])
+        text = str(child.before)
+        if i != 0:
+            return False, text, key
+        found = re.search(r"type this key: ([A-Z2-7 ]+)", text)
+        key = found.group(1).replace(" ", "") if found else ""
+        child.sendline(answer(key))
+        i = child.expect(["LOGIN-OK-" + user, "(?i)password:", "(?i)denied", pexpect.EOF])
+        return i == 0, text, key
+    except pexpect.TIMEOUT:
+        return False, "timeout: " + str(child.before), key
+
+
+def key_code(user, key):
+    return code({user: base64.b32decode(key).hex()}, user) if key else "000000"
+
+
 def same_tree(a, b):
     p = subprocess.run(["diff", "-r", a, b], capture_output=True, text=True)
     return p.returncode == 0, p.stdout
@@ -116,6 +143,27 @@ def main():
         check("per user: bob still needs the code for SSH (ticked at sign-in)", not ok, out)
         ok, out = pam("sudo", "alice", pw("alice"))
         check("per user: other users still need the code for sudo", not ok, out)
+    elif phase == "qr":
+        ok, text, key = ssh_setup("dina", "not-the-password", lambda k: "123456")
+        check("QR at sign-in: wrong password shows no QR code and no key", not ok and not key and "\u2588" not in text and "authenticator" not in text, text)
+        ok, text, key = ssh_setup("dina", pw("dina"), lambda k: "%06d" % ((int(key_code("dina", k)) + 1) % 1000000))
+        check("QR at sign-in: right password shows the QR code and its key", len(key) == 32 and text.count("\u2588") > 100, text)
+        check("QR at sign-in: a wrong first code is refused", not ok)
+        ok, again, key2 = ssh_setup("dina", pw("dina"), lambda k: key_code("dina", k))
+        check("QR at sign-in: the next sign-in shows the same QR code", key and key == key2)
+        check("QR at sign-in: the right first code signs in", ok, again)
+        ok, text, none = ssh_setup("dina", pw("dina"), lambda k: key_code("dina", key))
+        check("QR at sign-in: afterwards no QR code any more, the code is asked", ok and not none and "\u2588" not in text, text)
+        ok, text, none = ssh_setup("alice", pw("alice"), lambda k: code(seeds, "alice"))
+        check("QR at sign-in: a user who has a code never sees one", ok and not none and "\u2588" not in text, text)
+        ok, out = pam("sshd", "deploy", pw("deploy"))
+        check("QR at sign-in: excluded user needs only the password", ok and "authenticator" not in out, out)
+        ok, out = pam("sshd", "ops", pw("ops"))
+        check("QR at sign-in: break-glass group needs only the password", ok and "authenticator" not in out, out)
+        ok, out = pam("sshd", "root", "root-Local-Pass-1")
+        check("QR at sign-in: root not asked, no QR code", ok and "authenticator" not in out, out)
+        ok, text, key = ssh_setup("omar", pw("omar"), lambda k: "")
+        check("QR at sign-in: another account, set-up not finished: not signed in", not ok and len(key) == 32, text)
     elif phase == "sudo-removed":
         same = open("/etc/pam.d/sudo").read() == open("/etc/pam.d.orig/sudo").read()
         check("policy change: sudo restored byte for byte", same)

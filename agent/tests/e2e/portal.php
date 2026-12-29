@@ -123,6 +123,7 @@ switch ($argv[1] ?? '') {
         break;
     case 'policy':
         $presets = [
+            'qr' => ['linux_enrol_at_signin' => '1'],
             'ssh-only' => ['linux_services' => ['sshd']],
             'update-0.3.0' => ['linux_services' => ['sshd'], 'agent_version' => '0.3.0'],
             'update-0.2.0' => ['linux_services' => ['sshd'], 'agent_version' => '0.2.0'],
@@ -148,6 +149,15 @@ switch ($argv[1] ?? '') {
         $admin = 'admin' === ($argv[2] ?? '') ? array_values(array_diff($all, [$who])) : $all;
         $endpoints->setCodeExempt($e['id'], $signin, $admin);
         echo "saved\n";
+        break;
+    case 'setups':
+        // users set up at a Linux sign-in, after what the worker does: "expire" = as if LIFETIME had passed
+        Portal\LinuxEnrol::settle('expire' === ($argv[2] ?? '') ? time() + Portal\LinuxEnrol::LIFETIME + 1 : null);
+        Portal\MultiotpService::reset();
+        foreach (['dina', 'omar'] as $name) {
+            echo $name, '=', (new Users())->exists($name) ? 'user' : 'none', ',', null !== (new Portal\SelfEnrol())->record($name) ? 'done' : 'open', ' ';
+        }
+        echo "\n";
         break;
     case 'uninstall-code':
     case 'tamper-state':

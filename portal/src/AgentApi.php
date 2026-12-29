@@ -88,6 +88,18 @@ final class AgentApi
                     header('Content-Length: ' . filesize($file));
                     readfile($file);
                     exit;
+                case 'enrol':
+                    // a Linux sign-in with the right password: the QR code for an account without a code
+                    $id = $endpoints->authenticate(self::headers(), 'POST', (string) ($_SERVER['REQUEST_URI'] ?? ''), $body);
+                    Audit::setActor('agent:' . $id);
+                    ob_start(); // the engine may print warnings: they must not corrupt the answer
+                    try {
+                        $answer = LinuxEnrol::start($id, $request, $ip);
+                    } finally {
+                        ob_end_clean();
+                    }
+                    self::respond(200, $answer);
+                    // no break
                 default:
                     throw new AgentError('bad_request', 404, 'Unknown action.');
             }

@@ -192,8 +192,16 @@ type LinuxPolicy struct {
 	// Set from the computer's page in the portal ("Users on this computer").
 	ExcludedUsersByService map[string][]string `json:"excluded_users_by_service,omitempty"`
 	SSHKeysNeedCode        bool                `json:"ssh_keys_need_code"`
-	Lost                   *LostOrder          `json:"lost,omitempty"`
-	Protection                                 // tamper_protection, uninstall_code_hash
+	// Accounts without a SohobOTP user get a QR code at their first sign-in (package pamsetup).
+	EnrolAtSignin bool       `json:"enrol_at_signin,omitempty"`
+	Lost          *LostOrder `json:"lost,omitempty"`
+	Protection               // tamper_protection, uninstall_code_hash
+}
+
+// EnrolReply answers a=enrol. Sealed (status "scan") opens with the endpoint's box key.
+type EnrolReply struct {
+	Status string `json:"status"` // scan | not_needed
+	Sealed string `json:"sealed"`
 }
 
 // RadiusServer is one FreeRADIUS server, in failover order.

@@ -125,6 +125,18 @@ func (c *Client) Package(endpointID string, sign ed25519.PrivateKey, req protoco
 	return data, err
 }
 
+// SetTimeout limits every request (a sign-in waits for the answer).
+func (c *Client) SetTimeout(d time.Duration) { c.http.Timeout = d }
+
+// Enrol asks for the QR code of a local account without a SohobOTP user (Linux sign-in).
+func (c *Client) Enrol(endpointID string, sign ed25519.PrivateKey, user string) (*protocol.EnrolReply, error) {
+	var reply protocol.EnrolReply
+	if err := c.post("enrol", map[string]string{"user": user}, sign, endpointID, &reply); err != nil {
+		return nil, err
+	}
+	return &reply, nil
+}
+
 func (c *Client) post(action string, payload any, sign ed25519.PrivateKey, endpointID string, out any) error {
 	return c.do(action, payload, sign, endpointID, 1<<20, func(raw []byte) error {
 		if err := json.Unmarshal(raw, out); err != nil {
