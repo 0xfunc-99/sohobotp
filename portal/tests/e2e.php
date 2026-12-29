@@ -2313,6 +2313,13 @@ $agentHttp->bind = '127.0.0.31';
 $reply = $agentCall('checkin', ['applied' => ['version' => 0, 'status' => 'none', 'error' => '', 'at' => null]], $lxA[0]);
 $lxConfig = $lxA[0]->openConfig($reply['config'] ?? [], $portalKeyHttp, 0, 'linux');
 check('Linux QR: in the policy sent to the agent', true === ($lxConfig['policy']['enrol_at_signin'] ?? null));
+// agent updated after it applied the policy: it must get the policy once more
+$lxCheckin = static fn (string $agent, int $version): array => $agentCall('checkin', ['inventory' => ['hostname' => 'lx-a', 'os' => 'linux', 'agent_version' => $agent, 'accounts' => [['name' => 'lina', 'kind' => 'local'], ['name' => 'nour', 'kind' => 'local'], ['name' => 'alice', 'kind' => 'local'], ['name' => 'Lina2', 'kind' => 'local']]], 'applied' => ['version' => $version, 'status' => 'applied', 'error' => '', 'at' => time()]], $lxA[0]);
+$lxOld = $lxA[0]->openConfig($lxCheckin('0.3.5', (int) $lxConfig['version'])['config'] ?? [], $portalKeyHttp, 0, 'linux');
+check('Linux QR: an older agent with its settings applied gets nothing more', null === ($lxCheckin('0.3.5', (int) $lxOld['version'])['config'] ?? null));
+$reply = $lxCheckin('0.3.6', (int) $lxOld['version']);
+$lxNew = is_array($reply['config'] ?? null) ? $lxA[0]->openConfig($reply['config'], $portalKeyHttp, (int) $lxOld['version'], 'linux') : [];
+check('Linux QR: the updated agent gets its settings again, once', true === ($lxNew['policy']['enrol_at_signin'] ?? null) && null === ($lxCheckin('0.3.6', (int) ($lxNew['version'] ?? 0))['config'] ?? null), $agentHttp->body);
 $agentCall('enrol', ['user' => 'lina']);
 check('Linux QR: an unsigned request is refused', in_array($agentHttp->status, [400, 401], true) && !(new Portal\Users())->exists('lina'), (string) $agentHttp->status);
 foreach (['ghost' => 'an account the computer did not report', 'alice' => 'a name that already has a SohobOTP user', 'Lina2' => 'a name with capital letters'] as $name => $what) {

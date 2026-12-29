@@ -1240,6 +1240,14 @@ final class Endpoints
         if ('' !== $fingerprint && isset($policy['signin_packages'])) {
             $fingerprint = hash('sha256', $fingerprint . '|signin ' . (string) ($inventory['component']['version'] ?? ''));
         }
+        // An older agent accepts "set up their code at sign-in" but does not know it: once it is
+        // updated it gets the same configuration again, and then applies it completely.
+        if ('' !== $fingerprint && !empty($policy['enrol_at_signin']) && 'linux' === $endpoint['os']) {
+            $agent = (string) (('' !== $inventory['os'] ? $inventory : $endpoint['inventory'])['agent_version'] ?? '');
+            if (version_compare($agent, LinuxEnrol::MIN_AGENT, '<')) {
+                $fingerprint = hash('sha256', $fingerprint . '|agent without QR code');
+            }
+        }
 
         $fresh = [];
         $before = ['applied' => [], 'inventory' => []];
