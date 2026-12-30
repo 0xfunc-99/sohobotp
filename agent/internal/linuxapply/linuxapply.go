@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 
+	"multiotp-portal/agent/internal/pamradius"
 	"multiotp-portal/agent/internal/protocol"
 )
 
@@ -32,6 +33,8 @@ const (
 	sshDropIn       = "/etc/ssh/sshd_config.d/00-sohobotp.conf"
 	agentPath       = "/usr/local/sbin/sohobotp-agent"
 	legacySSHDropIn = "/etc/ssh/sshd_config.d/50-sohobotp.conf"
+	radiusModule    = "pam_radius_auth.so"
+	ownModulePath   = pamradius.Path // the RADIUS module the agent carries
 )
 
 // Services the agent may protect, in a fixed order.
@@ -87,6 +90,7 @@ type Applier struct {
 	Root   string
 	Sys    System
 	DryRun bool
+	Module []byte // the RADIUS module to carry; nil on the real system: package pamradius
 }
 
 // Change is one file the policy creates, modifies or removes.
@@ -111,6 +115,36 @@ func (a *Applier) RadiusFile() string {
 		return "/etc/pam_radius.conf"
 	}
 	return "/etc/pam_radius_auth.conf"
+}
+
+func (a *Applier) carriedModule() []byte {
+	if a.Module == nil && a.Root == "" {
+		return pamradius.Module()
+	}
+	return a.Module
+}
+
+// packagedModule: the distribution's own pam_radius is installed.
+func (a *Applier) packagedModule() bool {
+	for _, dir := range []string{"/lib/x86_64-linux-gnu/security", "/lib/aarch64-linux-gnu/security", "/usr/lib/x86_64-linux-gnu/security", "/usr/lib/aarch64-linux-gnu/security", "/lib64/security", "/usr/lib64/security", "/lib/security", "/usr/lib/security"} {
+		if _, err := os.Stat(a.p(dir + "/" + radiusModule)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// useOwnModule: the machine uses the RADIUS module carried by the agent, because it has no
+// package of its own (nothing to download: works without internet access). Once in use it
+// stays, also when the package is installed later.
+func (a *Applier) useOwnModule() bool {
+	if len(a.carriedModule()) == 0 {
+		return false
+	}
+	if _, err := os.Stat(a.p(ownModulePath)); err == nil {
+		return true
+	}
+	return !a.packagedModule()
 }
 
 // Validate refuses anything the portal should never send (defence in depth).
@@ -166,7 +200,7 @@ func Validate(p *protocol.LinuxPolicy, secret string) error {
 }
 
 // ModuleFile is the content of /etc/pam.d/sohobotp-2fa.
-func ModuleFile(p *protocol.LinuxPolicy, radiusFile string) string {
+func ModuleFile(p *protocol.LinuxPolicy, module, radiusFile string) string {
 	users := []string{"root"}
 	for _, u := range p.ExcludedUsers {
 		if u != "root" {
@@ -203,7 +237,7 @@ func ModuleFile(p *protocol.LinuxPolicy, radiusFile string) string {
 	}
 	// force_prompt: always ask for the code; without it pam_radius re-sends the password
 	// typed for the previous module (seen with libpam-radius-auth 2.0.0).
-	fmt.Fprintf(&b, "auth required pam_radius_auth.so conf=%s prompt=code force_prompt\n", radiusFile)
+	fmt.Fprintf(&b, "auth required %s conf=%s prompt=code force_prompt\n", module, radiusFile)
 	return b.String()
 }
 
@@ -302,8 +336,14 @@ func (a *Applier) Plan(p *protocol.LinuxPolicy, secret string) ([]Change, error)
 	current, currentErr := os.ReadFile(a.p(radiusFile))
 	ours := currentErr == nil && strings.HasPrefix(string(current), managedHeader)
 	if p.Enabled {
+		module := radiusModule
+		if a.useOwnModule() {
+			module = ownModulePath
+			// a change like the others: put back when removed or edited, undone by a rollback
+			changes = append(changes, Change{Path: ownModulePath, Content: str(string(a.carriedModule())), Mode: 0o644})
+		}
 		changes = append(changes,
-			Change{Path: "/etc/pam.d/" + moduleName, Content: str(ModuleFile(p, radiusFile)), Mode: 0o644},
+			Change{Path: "/etc/pam.d/" + moduleName, Content: str(ModuleFile(p, module, radiusFile)), Mode: 0o644},
 			Change{Path: radiusFile, Content: str(RadiusConf(p, secret)), Mode: 0o600},
 		)
 		if currentErr == nil && !ours {
@@ -311,7 +351,7 @@ func (a *Applier) Plan(p *protocol.LinuxPolicy, secret string) ([]Change, error)
 			changes = append(changes, Change{Path: backup, Content: str(string(current)), Mode: 0o600})
 		}
 	} else {
-		changes = append(changes, Change{Path: "/etc/pam.d/" + moduleName})
+		changes = append(changes, Change{Path: "/etc/pam.d/" + moduleName}, Change{Path: ownModulePath})
 		if original, err := os.ReadFile(a.p(backup)); err == nil {
 			changes = append(changes, Change{Path: radiusFile, Content: str(string(original)), Mode: 0o600}, Change{Path: backup})
 		} else if ours {
@@ -347,7 +387,22 @@ func (a *Applier) dropUnchanged(changes []Change) []Change {
 		}
 		out = append(out, c)
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	// the RADIUS module is there before a PAM file names it, and goes after the last one did
+	rank := func(c Change) int {
+		if c.Path != ownModulePath {
+			return 1
+		}
+		if c.Content != nil {
+			return 0
+		}
+		return 2
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if ri, rj := rank(out[i]), rank(out[j]); ri != rj {
+			return ri < rj
+		}
+		return out[i].Path < out[j].Path
+	})
 	return out
 }
 
@@ -387,7 +442,8 @@ func (a *Applier) Apply(p *protocol.LinuxPolicy, secret string) ([]Change, error
 		snaps = append(snaps, s)
 	}
 	rollback := func(cause error) error {
-		for _, s := range snaps {
+		for i := len(snaps) - 1; i >= 0; i-- { // the module last: no PAM file may name a missing one
+			s := snaps[i]
 			if s.existed {
 				_ = writeAtomic(a.p(s.path), s.content, s.mode)
 			} else {
@@ -447,11 +503,10 @@ func (a *Applier) testSSHD() (string, error) {
 	return out, err
 }
 
+// ensureModule installs the distribution's package where the agent carries no module.
 func (a *Applier) ensureModule() error {
-	for _, dir := range []string{"/lib/x86_64-linux-gnu/security", "/lib/aarch64-linux-gnu/security", "/usr/lib/x86_64-linux-gnu/security", "/usr/lib/aarch64-linux-gnu/security", "/lib64/security", "/usr/lib64/security", "/lib/security", "/usr/lib/security"} {
-		if _, err := os.Stat(a.p(dir + "/pam_radius_auth.so")); err == nil {
-			return nil
-		}
+	if a.useOwnModule() || a.packagedModule() {
+		return nil
 	}
 	if a.Root != "" {
 		return errors.New("pam_radius_auth.so is not installed")

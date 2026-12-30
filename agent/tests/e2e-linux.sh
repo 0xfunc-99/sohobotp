@@ -3,9 +3,13 @@
 # worker) and a Debian endpoint with SSH, sudo and pam_radius.
 # Usage (from the repository root):  sh agent/tests/e2e-linux.sh            (Debian 12)
 #                                     DISTRO=rocky sh agent/tests/e2e-linux.sh (Rocky Linux 9)
+#                                     DISTRO=ubuntu ...                        (Ubuntu 22.04)
+#   OFFLINE=1: the endpoint has no internet access and no pam_radius package: the agent must use
+#   the module it carries.
 set -eu
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 DISTRO="${DISTRO:-debian}"
+OFFLINE="${OFFLINE:-}"
 RUN="sohobotp-e2e-$$"
 APP="$RUN-portal"
 CLI="$RUN-debian"
@@ -42,8 +46,20 @@ docker run --rm -v "$REPO":/src -w /src/agent -e GOFLAGS=-buildvcs=false -e ARCH
     done'
 BIN="$E2E/agent-0.1.0"
 docker build -q -t multiotp-portal-appliance:dev "$REPO" >/dev/null
-docker build -q -t "sohobotp-test-$DISTRO" "$REPO/agent/tests/docker/$DISTRO" >/dev/null
-docker network create "$RUN" >/dev/null
+IMAGE="sohobotp-test-$DISTRO"
+case "$DISTRO" in
+  ubuntu) IMAGE=sohobotp-test-ubuntu2204; docker build -q -t "$IMAGE" --build-arg BASE=ubuntu:22.04 "$REPO/agent/tests/docker/debian" >/dev/null ;;
+  *) docker build -q -t "$IMAGE" "$REPO/agent/tests/docker/$DISTRO" >/dev/null ;;
+esac
+if [ -n "$OFFLINE" ]; then
+  # the same machine as if the package had never been installed
+  printf 'FROM %s\nRUN if command -v dpkg >/dev/null; then dpkg --purge libpam-radius-auth; else rpm -e pam_radius; fi && rm -f /etc/pam_radius*.conf* && rm -rf /etc/pam.d.orig && cp -a /etc/pam.d /etc/pam.d.orig && ! find / -xdev -name "pam_radius_auth.so" | grep -q .\n' "$IMAGE" \
+    | docker build -q -t "$IMAGE-offline" - >/dev/null
+  IMAGE="$IMAGE-offline"
+  docker network create --internal "$RUN" >/dev/null # no way out
+else
+  docker network create "$RUN" >/dev/null
+fi
 cleanup() { docker rm -f "$APP" "$CLI" >/dev/null 2>&1 || true; docker network rm "$RUN" >/dev/null 2>&1 || true; rm -rf "$TMP"; }
 trap cleanup EXIT
 
@@ -74,7 +90,7 @@ TOKEN="$(echo "$SETUP" | python3 -c 'import json,sys; print(json.load(sys.stdin)
 PIN="$(echo "$SETUP" | python3 -c 'import json,sys; print(json.load(sys.stdin)["pin"])')"
 
 docker run -d --name "$CLI" --network "$RUN" -v "$BIN":/opt/sohobotp-agent-0.1.0:ro -v "$TMP":/e2e:ro \
-  -v "$REPO/agent/tests/e2e/client.py":/opt/client.py:ro "sohobotp-test-$DISTRO" >/dev/null
+  -v "$REPO/agent/tests/e2e/client.py":/opt/client.py:ro "$IMAGE" >/dev/null
 client() { docker exec "$CLI" python3 /opt/client.py "$1" /e2e/seeds.json || STATUS=1; }
 docker exec "$CLI" install -m 0755 /opt/sohobotp-agent-0.1.0 /usr/local/sbin/sohobotp-agent
 agent() { docker exec "$CLI" /usr/local/sbin/sohobotp-agent "$@"; }
@@ -88,9 +104,17 @@ TOKEN="$(portal token)"
 check "install with token, pin and test CA" "agent install --portal https://portal.test --token '$TOKEN' --pin '$PIN' --ca-file /e2e/ca.pem --no-service"
 check "state readable by root only" "[ \"\$(docker exec $CLI stat -c %a /etc/sohobotp-agent)\" = 700 ] && [ \"\$(docker exec $CLI stat -c %a /etc/sohobotp-agent/agent.json)\" = 600 ]"
 check "first configuration applied" "agent status | grep -q 'version 1, applied'"
+OWN=/usr/local/lib/sohobotp/pam_radius_auth.so
+if [ -n "$OFFLINE" ]; then
+  check "no internet on this machine" "! docker exec $CLI python3 -c 'import socket; socket.create_connection((\"1.1.1.1\", 443), 3)' 2>/dev/null"
+  check "the agent uses the RADIUS module it carries" "docker exec $CLI grep -q '^auth required $OWN conf=' /etc/pam.d/sohobotp-2fa && [ \"\$(docker exec $CLI stat -c '%U %a' $OWN)\" = 'root 644' ]"
+  check "the portal sees its version" "portal endpoint | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin)[\"inventory\"][\"component\"][\"version\"]==\"3.0.0\" else 1)'"
+else
+  check "the distribution's pam_radius stays in use" "docker exec $CLI grep -q '^auth required pam_radius_auth.so conf=' /etc/pam.d/sohobotp-2fa && ! docker exec $CLI test -e $OWN"
+fi
 ENDPOINT="$(portal endpoint)"
 echo "$ENDPOINT" | python3 -c 'import json,sys; e=json.load(sys.stdin); print("   portal: config", e.get("config"), "applied", e.get("applied"), "radius", e.get("radius_client_id"), e.get("radius_error"))'
-check "portal sees the inventory and the applied version" "echo '$ENDPOINT' | python3 -c 'import json,sys; e=json.load(sys.stdin); sys.exit(0 if e[\"inventory\"][\"os_name\"].split()[0] in (\"Debian\", \"Rocky\") and e[\"applied\"][\"version\"]==1 and e[\"applied\"][\"status\"]==\"applied\" and e[\"radius_client_id\"] else 1)'"
+check "portal sees the inventory and the applied version" "echo '$ENDPOINT' | python3 -c 'import json,sys; e=json.load(sys.stdin); sys.exit(0 if e[\"inventory\"][\"os_name\"].split()[0] in (\"Debian\", \"Rocky\", \"Ubuntu\") and e[\"applied\"][\"version\"]==1 and e[\"applied\"][\"status\"]==\"applied\" and e[\"radius_client_id\"] else 1)'"
 check "the agent reports the machine's login accounts (root, no system accounts)" "portal endpoint | python3 -c 'import json,sys; a=[x[\"name\"] for x in json.load(sys.stdin)[\"inventory\"][\"accounts\"]]; sys.exit(0 if \"root\" in a and \"daemon\" not in a and \"nobody\" not in a else 1)'"
 printf 'Waiting for FreeRADIUS to apply the endpoint client'
 for i in $(seq 1 60); do
@@ -202,7 +226,7 @@ check "the same download cannot enrol a second machine (token for 1)" "docker ex
 docker exec "$CLI" sh -c 'printf x | dd of=/root/sohobotp-agent-download bs=1 seek=$(( $(wc -c < /root/sohobotp-agent-download) - 60 )) conv=notrunc 2>/dev/null'
 check "a damaged download is refused with a clear message" "docker exec $CLI /root/sohobotp-agent-download install 2>&1 | grep -q 'settings built into this program are damaged'"
 
-if [ "$DISTRO" = debian ]; then
+if [ "$DISTRO" = debian ] || [ "$DISTRO" = ubuntu ]; then
   echo "== Debian package from the portal: apt/dpkg install enrols, remove uninstalls"
   ARCH=$(docker exec "$CLI" dpkg --print-architecture)
   portal deb /tmp/agent-plain /tmp/ca.pem "$ARCH" > "$TMP/agent.deb"
@@ -223,7 +247,7 @@ if [ "$DISTRO" = debian ]; then
   check "the agent receives and applies its configuration" "agent status | grep -q 'version [0-9]*, applied'"
   check "PAM configured by the policy" "docker exec $CLI test -f /etc/pam.d/sohobotp-2fa"
   OUT=$(docker exec "$CLI" dpkg -r sohobotp-agent 2>&1 || true)
-  check "removing the package uninstalls the agent (state, binary, PAM changes)" "docker exec $CLI sh -c '! test -e /etc/sohobotp-agent && ! test -e /usr/local/sbin/sohobotp-agent && ! test -e /etc/pam.d/sohobotp-2fa' && ! docker exec $CLI dpkg -s sohobotp-agent >/dev/null 2>&1"
+  check "removing the package uninstalls the agent (state, binary, PAM changes)" "docker exec $CLI sh -c '! test -e /etc/sohobotp-agent && ! test -e /usr/local/sbin/sohobotp-agent && ! test -e /etc/pam.d/sohobotp-2fa && ! test -e /usr/local/lib/sohobotp/pam_radius_auth.so' && ! docker exec $CLI dpkg -s sohobotp-agent >/dev/null 2>&1"
   docker exec "$CLI" rm -f /usr/local/bin/systemctl
 fi
 [ "$STATUS" = 0 ] && echo "All Linux agent end-to-end checks passed ($DISTRO)." || echo "Some Linux agent end-to-end checks FAILED ($DISTRO)."

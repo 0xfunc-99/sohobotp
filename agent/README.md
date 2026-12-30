@@ -104,12 +104,16 @@ users. A computer that stays **Offline** in the portal deserves a look.
 
 ## What it changes
 
-**Linux** (PAM → RADIUS, `libpam-radius-auth` / `pam_radius`, installed if missing):
+**Linux** (PAM → RADIUS). The agent carries the RADIUS module (pam_radius 3.0.0,
+[third_party/pam_radius](third_party/pam_radius/README.md)), so nothing is downloaded and the
+machine needs no internet access. If the distribution's own package (`libpam-radius-auth` /
+`pam_radius`) is already installed when the policy arrives, that one is used instead:
 
 | File | Content |
 |---|---|
 | `/etc/pam.d/sshd`, `sudo`, `login`, `su` (as the policy says) | two lines added after the password step: a marker and `auth include sohobotp-2fa`. On RHEL an `auth include system-auth` step becomes `auth substack system-auth` (its `sufficient pam_unix` would otherwise end the stack before the code); the original line is kept in the marker and restored |
 | `/etc/pam.d/sohobotp-2fa` | exclusions (root always; users; groups) that skip **only** the code, then (policy *Let users set up their code at sign-in*) `pam_exec.so ... sohobotp-agent pam-setup`, which shows the QR code to an account without a code, then `pam_radius_auth.so ... prompt=code force_prompt` |
+| `/usr/local/lib/sohobotp/pam_radius_auth.so` | the carried RADIUS module, only on machines without the package; put back when removed or changed, deleted when 2FA is turned off |
 | `/etc/pam_radius_auth.conf` (Debian/Ubuntu), `/etc/pam_radius.conf` (RHEL/Rocky 9) or `/etc/raddb/server` (older RHEL) | RADIUS servers and this machine's own secret, root 0600; a pre-existing file is kept as `.sohobotp-orig` |
 | `/etc/ssh/sshd_config.d/00-sohobotp.conf` (sorts first: sshd keeps the first value, and RHEL's `50-redhat.conf` turns keyboard-interactive off) | `KbdInteractiveAuthentication yes`, `PasswordAuthentication no` (passwords go through PAM so the code is asked), optional `AuthenticationMethods publickey,keyboard-interactive` |
 

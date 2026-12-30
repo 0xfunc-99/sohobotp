@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"multiotp-portal/agent/internal/pamradius"
 	"multiotp-portal/agent/internal/protocol"
 )
 
@@ -34,6 +35,9 @@ func platform(inv *protocol.Inventory) {
 }
 
 func pamRadiusVersion() string {
+	if _, err := os.Stat(pamradius.Path); err == nil {
+		return pamradius.Version // carried by the agent
+	}
 	if out, err := exec.Command("dpkg-query", "-W", "-f=${Version}", "libpam-radius-auth").Output(); err == nil {
 		return strings.TrimSpace(string(out))
 	}

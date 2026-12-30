@@ -149,7 +149,7 @@ func exists(dir, path string) bool {
 }
 
 func TestModuleFileExclusionsSkipOnlyTheCode(t *testing.T) {
-	got := ModuleFile(policy(), "/etc/pam_radius_auth.conf")
+	got := ModuleFile(policy(), radiusModule, "/etc/pam_radius_auth.conf")
 	want := managedHeader + `
 # Asks for the SohobOTP code after the normal password. Excluded users and groups
 # skip only the code line: they still need their normal password.
@@ -168,7 +168,7 @@ auth required pam_radius_auth.so conf=/etc/pam_radius_auth.conf prompt=code forc
 func TestModuleFilePerServiceExclusions(t *testing.T) {
 	p := policy()
 	p.ExcludedUsersByService = map[string][]string{"sudo": {"alina"}, "sshd": {"backup", "svc"}, "login": {"backup", "svc"}}
-	got := ModuleFile(p, "/etc/pam_radius_auth.conf")
+	got := ModuleFile(p, radiusModule, "/etc/pam_radius_auth.conf")
 	want := managedHeader + `
 # Asks for the SohobOTP code after the normal password. Excluded users and groups
 # skip only the code line: they still need their normal password.
@@ -187,7 +187,7 @@ auth required pam_radius_auth.so conf=/etc/pam_radius_auth.conf prompt=code forc
 func TestModuleFileSetupAtSignin(t *testing.T) {
 	p := policy()
 	p.EnrolAtSignin = true
-	got := ModuleFile(p, "/etc/pam_radius_auth.conf")
+	got := ModuleFile(p, radiusModule, "/etc/pam_radius_auth.conf")
 	want := `auth [success=3 default=ignore] pam_succeed_if.so quiet user in root:deploy
 auth [success=2 default=ignore] pam_succeed_if.so quiet user ingroup mfa-breakglass
 auth [default=ignore] pam_exec.so quiet seteuid expose_authtok stdout /usr/local/sbin/sohobotp-agent pam-setup
@@ -535,5 +535,73 @@ func TestSudoLoginShellIncludingSudoUntouched(t *testing.T) {
 	}
 	if read(t, dir, "/etc/pam.d/sudo-i") != rhelSudoI {
 		t.Fatal("a sudo-i that includes sudo must not be changed")
+	}
+}
+
+// A machine without the distribution's package uses the module the agent carries.
+func TestCarriedModule(t *testing.T) {
+	files := map[string]string{"/etc/pam.d/sshd": debianSSHD, "/etc/pam.d/sudo": debianSudo, "/etc/ssh/sshd_config": sshdConfig}
+	dir := root(t, files)
+	sys := &fakeSystem{}
+	a := &Applier{Root: dir, Sys: sys, Module: []byte("module 1")}
+	changes, err := a.Apply(policy(), secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changes[0].Path != ownModulePath {
+		t.Fatalf("the module must be written before the PAM files that name it: %v", changes[0].Path)
+	}
+	if read(t, dir, ownModulePath) != "module 1" || !strings.Contains(read(t, dir, "/etc/pam.d/"+moduleName), "auth required "+ownModulePath+" conf=") {
+		t.Fatal("carried module not in use")
+	}
+	if strings.Contains(strings.Join(sys.calls, ";"), "install") {
+		t.Fatalf("a package was installed: %v", sys.calls)
+	}
+	// removed or edited: put back; a newer agent: replaced; nothing else to do afterwards
+	for _, change := range []func(){
+		func() { _ = os.Remove(filepath.Join(dir, ownModulePath)) },
+		func() { _ = os.WriteFile(filepath.Join(dir, ownModulePath), []byte("other"), 0o644) },
+		func() { a.Module = []byte("module 2") },
+	} {
+		change()
+		if changes, err = a.Apply(policy(), secret); err != nil || len(changes) != 1 || read(t, dir, ownModulePath) != string(a.Module) {
+			t.Fatalf("module not put back: %v %v", changes, err)
+		}
+	}
+	// the package installed later changes nothing
+	pkg := filepath.Join(dir, "/usr/lib64/security/pam_radius_auth.so")
+	_ = os.MkdirAll(filepath.Dir(pkg), 0o755)
+	_ = os.WriteFile(pkg, nil, 0o644)
+	if changes, err = a.Apply(policy(), secret); err != nil || len(changes) != 0 {
+		t.Fatalf("the package installed later must change nothing: %v %v", changes, err)
+	}
+	// off: everything as before, the module removed last
+	if changes, err = a.Apply(&protocol.LinuxPolicy{}, ""); err != nil || changes[len(changes)-1].Path != ownModulePath || exists(dir, ownModulePath) {
+		t.Fatalf("module left behind: %v %v", changes, err)
+	}
+	if read(t, dir, "/etc/pam.d/sshd") != debianSSHD || read(t, dir, "/etc/pam.d/sudo") != debianSudo {
+		t.Fatal("PAM files not restored")
+	}
+}
+
+// With the distribution's package installed, that one stays in use.
+func TestPackagedModulePreferred(t *testing.T) {
+	dir := debian(t)
+	if _, err := (&Applier{Root: dir, Sys: &fakeSystem{}, Module: []byte("module")}).Apply(policy(), secret); err != nil {
+		t.Fatal(err)
+	}
+	if exists(dir, ownModulePath) || !strings.Contains(read(t, dir, "/etc/pam.d/"+moduleName), "auth required pam_radius_auth.so conf=") {
+		t.Fatal("the package must stay in use")
+	}
+}
+
+// A configuration sshd refuses: the carried module goes too.
+func TestCarriedModuleRolledBack(t *testing.T) {
+	dir := root(t, map[string]string{"/etc/pam.d/sshd": debianSSHD, "/etc/pam.d/sudo": debianSudo, "/etc/ssh/sshd_config": sshdConfig})
+	if _, err := (&Applier{Root: dir, Sys: &fakeSystem{failSSHD: true}, Module: []byte("module")}).Apply(policy(), secret); err == nil {
+		t.Fatal("expected a refusal")
+	}
+	if exists(dir, ownModulePath) || read(t, dir, "/etc/pam.d/sshd") != debianSSHD {
+		t.Fatal("not rolled back")
 	}
 }

@@ -103,7 +103,8 @@ writes its registry values under
 
 - On enrolment the portal creates a **RADIUS client** for the endpoint (stage 3) in the
   server group chosen by the endpoint group, with its own secret, and queues an apply.
-- The agent installs `libpam-radius-auth` / `pam_radius` if missing, writes
+- The agent uses the installed `libpam-radius-auth` / `pam_radius`, or else the module it
+  carries (0.3.7 and later: nothing is downloaded), writes
   `/etc/pam_radius_auth.conf` (root 0600: servers, secret, timeout) and one PAM file
   `/etc/pam.d/multiotp-2fa`, then includes it in the services the policy names
   (`sshd`, `sudo`, `login`).

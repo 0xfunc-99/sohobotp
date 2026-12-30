@@ -362,15 +362,8 @@ account in the break-glass group before installing:
 sudo groupadd -f mfa-breakglass && sudo usermod -aG mfa-breakglass $USER
 ```
 
-Install the RADIUS module first (the agent installs it too, but a fresh machine is faster and
-clearer this way):
-
-```bash
-# Debian / Ubuntu
-sudo apt-get update && sudo apt-get install -y libpam-radius-auth
-# Rocky / Alma (RHEL: enable EPEL with subscription-manager first)
-sudo dnf install -y epel-release && sudo dnf install -y pam_radius
-```
+The agent (0.3.7 or later) carries the RADIUS module it needs: nothing to install first, and no
+internet access needed on the machine.
 
 On Rocky/RHEL with SELinux on (`getenforce` says `Enforcing`), the agent turns on the SELinux
 switch `authlogin_radius` (otherwise SSH and sudo cannot reach the RADIUS server). Check it
@@ -392,8 +385,7 @@ sudo sohobotp-agent status
 ```
 
 It shows "version 1, applied". From another terminal: `ssh <user>@<machine>` asks for the
-password, then **code:**. The agent installs `libpam-radius-auth` (Debian/Ubuntu) or
-`pam_radius` (RHEL/Rocky, from EPEL) if missing.
+password, then **code:**.
 
 ## Optional — Keep Symantec VIP running during the migration
 

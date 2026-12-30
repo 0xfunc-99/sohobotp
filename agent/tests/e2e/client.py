@@ -12,7 +12,8 @@ import base64, hashlib, hmac, json, os, re, struct, subprocess, sys, time
 import pexpect
 
 STEPS = "/tmp/totp-steps.json"
-RADIUS_FILE = next(f for f in ("/etc/raddb/server", "/etc/pam_radius.conf", "/etc/pam_radius_auth.conf") if os.path.exists(f))
+RADIUS_FILE = next((f for f in ("/etc/raddb/server", "/etc/pam_radius.conf", "/etc/pam_radius_auth.conf") if os.path.exists(f)), "/etc/pam_radius.conf" if os.path.exists("/etc/redhat-release") else "/etc/pam_radius_auth.conf")
+OWN_MODULE = "/usr/local/lib/sohobotp/pam_radius_auth.so"
 failures = 0
 
 
@@ -175,7 +176,8 @@ def main():
         same, diff = same_tree("/etc/pam.d", "/etc/pam.d.orig")
         check("2FA off: /etc/pam.d identical to before the agent", same, diff)
         check("2FA off: package RADIUS file restored, SSH drop-in removed",
-              open(RADIUS_FILE).read() == open(RADIUS_FILE + ".test-orig").read()
+              (open(RADIUS_FILE).read() == open(RADIUS_FILE + ".test-orig").read() if os.path.exists(RADIUS_FILE + ".test-orig")
+               else not os.path.exists(RADIUS_FILE) and not os.path.exists(OWN_MODULE))
               and not os.path.exists(RADIUS_FILE + ".sohobotp-orig")
               and not os.path.exists("/etc/ssh/sshd_config.d/00-sohobotp.conf"))
         ok, out = pam("sshd", "alice", pw("alice"))

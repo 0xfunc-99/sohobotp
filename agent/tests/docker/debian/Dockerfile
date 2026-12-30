@@ -1,5 +1,6 @@
 # Test-only Linux endpoint: SSH, sudo, pam_radius, pamtester. Public test passwords only.
-FROM debian:bookworm-slim
+ARG BASE=debian:bookworm-slim
+FROM ${BASE}
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
  && apt-get install -y --no-install-recommends openssh-server openssh-client sudo libpam-radius-auth pamtester \

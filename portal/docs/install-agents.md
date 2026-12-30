@@ -29,6 +29,7 @@ Do these once.
 | Linux computers | the portal | UDP 1812 | codes on Linux |
 
 - The computer's clock must be right. More than 5 minutes off and the portal refuses it.
+- Linux computers do not need internet access, only the portal (agent 0.3.7 or later).
 - Linux computers need a fixed IP address, and nothing between them and the portal may change it
   (no NAT, no proxy). Run the portal on a real Linux server, not on Docker Desktop.
 
@@ -203,8 +204,7 @@ As in Part C, with these differences:
 
 - In step 1, click **Install link: Linux program (Intel/AMD)**, or **(ARM, Raspberry Pi)** for ARM.
   `uname -m` shows which one: `x86_64` is Intel/AMD, `aarch64` is ARM.
-- The agent needs the package `pam_radius` from EPEL and installs it by itself. On Red Hat Enterprise
-  Linux, turn on EPEL first.
+- Agents older than 0.3.7 also need the package `pam_radius` from EPEL and internet access.
 - If the machine locks accounts after wrong passwords (`pam_faillock`), no QR code is shown at
   sign-in. Create those users in the portal.
 - The QR code at sign-in is not tested with SELinux enforcing. If none appears, create the user in the
